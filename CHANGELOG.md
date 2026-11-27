@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0 · unreleased
+
+- Detect an installed Windows PresentMon Console, list likely Minecraft Java processes, and record one selected process with explicit timing.
+
 ## 0.2.0
 
 - Accept user-defined labels and declared Java Edition and Java versions for external captures. Comparisons require matched versions.

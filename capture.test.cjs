@@ -1,0 +1,76 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const { tmpdir } = require('node:os');
+const path = require('node:path');
+const { test } = require('node:test');
+const { capture, inspectConsole, captureArguments } = require('./capture.cjs');
+const { presentMonStreams, cli } = require('./runs.cjs');
+
+const consolePath = path.resolve('PresentMon-2.4.0.exe');
+const args = captureArguments(42, 60, 45, 'a file.csv', 'rezeal-local-test');
+const help = 'PresentMon 2.4.0\n' + args.filter((arg) => arg.startsWith('--')).join('\n');
+const csv = 'ProcessID,SwapChainAddress,MsBetweenPresents\n42,0xAA,0\n42,0xAA,10\n7,0xCC,70\n';
+
+test('PresentMon probe requires a version and every exact Console switch', () => {
+  const result = inspectConsole(consolePath, (file, argv, options) => {
+    assert.equal(file, consolePath);
+    assert.deepEqual(argv, ['--help']);
+    assert.equal(options.windowsHide, true);
+    return { status: 1, stderr: help };
+  });
+  assert.equal(result.version, '2.4.0');
+  assert.throws(() => inspectConsole(consolePath, () => ({ stdout: help.replace('--timed', '--timed_other') })), /lacks.*--timed/);
+  assert.throws(() => inspectConsole(consolePath, () => ({ stdout: 'unrecognized help' })), /did not identify/);
+});
+
+test('capture uses a unique isolated-session argument plan without input tracking or elevation', () => {
+  assert.deepEqual(args.slice(0, 6), ['--process_id', '42', '--delay', '60', '--timed', '45']);
+  assert.equal(args.at(-1), 'a file.csv');
+  assert.ok(args.includes('--no_track_input'));
+  assert.ok(!args.some((arg) => /admin|existing|exclude_dropped/.test(arg)));
+  assert.deepEqual(presentMonStreams(Buffer.from(csv), 42), [{ swapchain: '0xaa', rows: 2 }]);
+  assert.match(cli(['--help']), /capture --pid <value>/);
+});
+
+test('capture publishes observed metadata only after a successful, unchanged target', async () => {
+  const root = fs.mkdtempSync(path.join(tmpdir(), 'rezeal-capture-test-'));
+  const out = path.join(root, 'capture result');
+  const failed = path.join(root, 'changed target');
+  const target = { pid: 42, identity: 'private-creation-fixture', evidence: 'minecraft-main' };
+  const deps = {
+    detect: () => ({ executable: consolePath, version: '2.4.0' }),
+    processes: () => [target],
+    run: async (executable, plan, timeout) => {
+      assert.equal(executable, consolePath);
+      assert.match(plan[plan.indexOf('--session_name') + 1], /^rezeal-[a-f0-9-]{36}$/);
+      assert.equal(timeout, 135000);
+      fs.writeFileSync(plan.at(-1), csv);
+    },
+  };
+  const options = { pid: '42', warmup: '60', duration: '45', out };
+  try {
+    assert.equal(await capture(options, deps), 'rezeal-presentmon-capture');
+    const contents = fs.readFileSync(path.join(out, 'capture.json'), 'utf8');
+    const metadata = JSON.parse(contents);
+    assert.equal(metadata.observed.processId, 42);
+    assert.equal(metadata.observed.collectorVersion, '2.4.0');
+    assert.match(metadata.observed.csvSha256, /^[a-f0-9]{64}$/);
+    assert.deepEqual(metadata.requested, { delaySeconds: 60, durationSeconds: 45 });
+    assert.doesNotMatch(contents, /private-creation-fixture|PresentMon-2.4.0.exe/);
+    await assert.rejects(capture(options, deps), /already exists/);
+    let query = 0;
+    await assert.rejects(capture({ ...options, out: failed }, {
+      ...deps, processes: () => [{ ...target, identity: ++query === 1 ? 'first' : 'reused' }],
+    }), /PID was reused/);
+    assert.equal(fs.existsSync(path.join(failed, 'capture.json')), false);
+    await assert.rejects(capture({ ...options, pid: '42;whoami' }, deps), /Process ID/);
+  } finally {
+    for (const dir of [out, failed]) {
+      for (const name of ['capture.csv', 'capture.json']) fs.rmSync(path.join(dir, name), { force: true });
+      if (fs.existsSync(dir)) fs.rmdirSync(dir);
+    }
+    fs.rmdirSync(root);
+  }
+});

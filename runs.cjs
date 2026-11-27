@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// Offline only: never starts Minecraft, changes settings, or elevates capture privileges.
+// Analysis is offline. Capture is an explicit CLI operation.
 const fs=require('node:fs'),crypto=require('node:crypto');
 const { dirname, resolve } = require('node:path');
 const sha=b=>crypto.createHash('sha256').update(b).digest('hex');
@@ -49,14 +49,38 @@ function stats(intervals){
  return {samples:n,measuredMs:sum,averageFps,low1Fps:lowFps(.01),low01Fps:lowFps(.001),p50Ms:q(.5),p95Ms:q(.95),p99Ms:q(.99),dropped:0,stuttersOver50Ms:intervals.filter(n=>n>50).length,stuttersOver100Ms:intervals.filter(n=>n>100).length};
 }
 function ready(r){return !!(r.conditions&&r.frames.samples>=3000&&r.frames.measuredMs>=30000&&Number.isFinite(r.frames.low1Fps)&&r.frames.low1Fps>0&&r.frames.dropped===0&&r.session.excludedGaps===0);}
+
+function presentMonCsv(bytes) {
+ need(Buffer.isBuffer(bytes)&&bytes.length<=LIMIT,'Input must be a CSV Buffer of at most 32 MiB');
+ const rows=csv(bytes.toString('utf8').replace(/^\uFEFF/,'')),header=rows.shift();
+ need(new Set(header).size===header.length,'Duplicate CSV column');
+ const indices=['ProcessID','SwapChainAddress','MsBetweenPresents'].map(k=>{
+  const i=header.indexOf(k);
+  need(i>=0,'Use PresentMon --v1_metrics; missing '+k);
+  return i;
+ });
+ return { rows, width: header.length, indices };
+}
+
+function presentMonStreams(bytes, processId) {
+ const { rows, width, indices: [pidColumn, chainColumn] } = presentMonCsv(bytes);
+ const streams = new Map();
+ for (const row of rows) {
+  need(row.length===width,'CSV column count changed');
+  if (row[pidColumn] !== String(processId)) continue;
+  const chain = row[chainColumn].toLowerCase();
+  if (/^0x[0-9a-f]+$/.test(chain)) streams.set(chain, (streams.get(chain) ?? 0) + 1);
+ }
+ return Array.from(streams, ([swapchain, rows]) => ({swapchain, rows}));
+}
+
 function importPresentMon(bytes,{processId,swapchain,collectorVersion,runConditions}){
  need(Buffer.isBuffer(bytes)&&bytes.length<=LIMIT,'Input must be a CSV Buffer of at most 32 MiB');
- need(/^[1-9][0-9]*$/.test(String(processId))&&/^0x[0-9a-f]+$/i.test(swapchain??''),'Select exactly one process and swapchain');
+ need(/^[1-9][0-9]*$/.test(String(processId))&&typeof swapchain==='string'&&/^0x[0-9a-f]+$/i.test(swapchain),'Select exactly one process and swapchain');
  need(typeof collectorVersion==='string'&&COLLECTOR_VERSION.test(collectorVersion)&&collectorVersion===collectorVersion.trim(),'Explicit PresentMon version required');
- const rows=csv(bytes.toString('utf8').replace(/^\uFEFF/,'')),header=rows.shift();need(new Set(header).size===header.length,'Duplicate CSV column');
- const indices=['ProcessID','SwapChainAddress','MsBetweenPresents'].map(k=>{const i=header.indexOf(k);need(i>=0,'Use PresentMon --v1_metrics; missing '+k);return i;});
+ const { rows, width, indices } = presentMonCsv(bytes);
  const intervals=[];let anchors=0,selected=0;
- for(const row of rows){need(row.length===header.length,'CSV column count changed');if(row[indices[0]]!==String(processId)||row[indices[1]].toLowerCase()!==swapchain.toLowerCase())continue;
+ for(const row of rows){need(row.length===width,'CSV column count changed');if(row[indices[0]]!==String(processId)||row[indices[1]].toLowerCase()!==swapchain.toLowerCase())continue;
   const raw=row[indices[2]].trim();
   const value=/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(raw)?Number(raw):NaN;
   selected++;
@@ -113,12 +137,18 @@ const COMMAND_OPTIONS = new Map([
  ['qualify-core', ['--report', '--conditions', '--out']],
  ['compare', ['--a', '--b', '--out']],
  ['compare-series', ['--manifest', '--format', '--out']],
+ ['doctor', []],
+ ['processes', []],
+ ['capture', ['--pid', '--warmup', '--duration', '--out']],
 ]);
+const OPTIONAL_OPTIONS = new Map([['doctor', ['--presentmon']], ['capture', ['--presentmon']]]);
 
 function cli([command, ...args]) {
  if (!command || ((command === '--help' || command === '-h') && args.length === 0)) {
-  const usage = Array.from(COMMAND_OPTIONS, ([name, options]) =>
-   `  rezeal-performance ${name} ${options.map(option => `${option} <value>`).join(' ')}`);
+  const usage = Array.from(COMMAND_OPTIONS, ([name, options]) => [
+   '  rezeal-performance', name, ...options.map(option => option + ' <value>'),
+   ...(OPTIONAL_OPTIONS.get(name) ?? []).map(option => '[' + option + ' <value>]'),
+  ].join(' '));
   return ['Usage:', ...usage].join('\n');
  }
 
@@ -128,12 +158,17 @@ function cli([command, ...args]) {
  const o = Object.create(null);
  for (let index = 0; index < args.length; index += 2) {
   const option = args[index];
-  need(expected.includes(option), 'Unknown option for this command. Use --help for usage.');
+  need(expected.includes(option)||OPTIONAL_OPTIONS.get(command)?.includes(option), 'Unknown option for this command. Use --help for usage.');
   need(!Object.hasOwn(o, option), `Duplicate option: ${option}`);
   need(args[index + 1] !== '', `Missing value for ${option}`);
   o[option] = args[index + 1];
  }
  for (const option of expected) need(Object.hasOwn(o, option), `Missing required option: ${option}`);
+ if (command === 'doctor') return JSON.stringify(require('./capture.cjs').detectConsole(o['--presentmon']), null, 2);
+ if (command === 'processes') return JSON.stringify(require('./capture.cjs').listMinecraft(), null, 2);
+ if (command === 'capture') return require('./capture.cjs').capture({
+  pid: o['--pid'], warmup: o['--warmup'], duration: o['--duration'], out: o['--out'], presentmon: o['--presentmon'],
+ });
  if (command === 'compare-series') {
   const { compareSeries } = require('./series.cjs');
   const { renderReport } = require('./reports.cjs');
@@ -159,5 +194,10 @@ function cli([command, ...args]) {
  else if(command==='qualify-core')result=qualifyCore(JSON.parse(read(o['--report'],16384)),JSON.parse(read(o['--conditions'],16384)));
  else result=compare(JSON.parse(read(o['--a'],65536)),JSON.parse(read(o['--b'],65536)));write(o['--out'],result);return result.type;
 }
-module.exports={csv,stats,conditions,importPresentMon,qualifyCore,validate,compare,cli};
-if(require.main===module){try{console.log(cli(process.argv.slice(2)));}catch(e){console.error(e.message);process.exitCode=1;}}
+module.exports={csv,stats,conditions,importPresentMon,qualifyCore,validate,compare,cli,presentMonStreams,read};
+if(require.main===module){
+ (async () => console.log(await cli(process.argv.slice(2))))().catch(error => {
+  console.error(error.message);
+  process.exitCode=1;
+ });
+}

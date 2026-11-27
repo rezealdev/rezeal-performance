@@ -19,6 +19,20 @@ Open `demo-output/report.html` in a browser. The screenshot shows the summary an
 
 This project is prepared for source distribution through GitHub. npm registry publication is a separate decision. The package manifest prevents npm publishing while allowing local installation.
 
+## Record an existing Minecraft process on Windows
+
+Install the official PresentMon **Console** yourself. Use `--presentmon` or `REZEAL_PRESENTMON` if it is outside PATH and the standard install directories.
+
+```sh
+node runs.cjs doctor
+node runs.cjs processes
+node runs.cjs capture --pid 4200 --warmup 60 --duration 60 --out baseline-capture
+```
+
+Replace the PID with the Minecraft Java process you intend to measure. The process list recognizes common client launch arguments and may omit clients that hide them. The capture command reads the local Console's help to check its reported version and required flags. It will wait the requested warm-up time, then record for the requested duration to a new directory. The tool leaves the game running, uses its own trace session, and requests neither elevation nor input tracking. If ETW access fails, resolve permissions separately. No PresentMon binary is included or downloaded.
+
+Use the same collector for both builds. A successful recording writes `capture.csv` and `capture.json`. The latter records the detected collector version and frame-file fingerprint separately from requested timing. A failed capture may leave an incomplete CSV without metadata. Stream selection and minimum frame coverage are checked on import and comparison.
+
 ## Compare two game captures
 
 A useful test is checking a mod update against its previous build. Run both builds on the same system with the same game version, world copy, graphics settings, and camera route. Give each build its own build fingerprint. Use a label to describe each setup, such as Lunar Client, Badlion Client, OneClient, LabyMod, Prism profile, Fabric, Forge, or NeoForge. The analyzer reads the required CSV columns. Client integrations and game compatibility are outside its scope.

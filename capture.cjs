@@ -1,0 +1,205 @@
+'use strict';
+
+const fs = require('node:fs');
+const path = require('node:path');
+const { createHash, randomUUID } = require('node:crypto');
+const { spawn, spawnSync } = require('node:child_process');
+const { presentMonStreams, read } = require('./runs.cjs');
+
+const CONSOLE_NAME = /^presentmon(?:[-_.][a-z0-9][a-z0-9._-]*)?\.exe$/i;
+const OPTIONS = [
+  '--process_id', '--delay', '--timed', '--terminate_after_timed', '--terminate_on_proc_exit',
+  '--output_file', '--v1_metrics', '--no_track_input', '--no_console_stats', '--session_name',
+];
+const PROCESS_QUERY = String.raw`
+$ErrorActionPreference = 'Stop'
+$items = @(Get-CimInstance -ClassName Win32_Process -Filter "Name='javaw.exe' OR Name='java.exe'" | ForEach-Object {
+  $c = $_.CommandLine
+  $evidence = $null
+  if ($c -match '(?:^|\s|")(?:net\.minecraft\.client\.main\.Main|net\.minecraft\.client\.Minecraft)(?:$|\s|")') { $evidence = 'minecraft-main' }
+  elseif ($c -match '(?:^|\s|")net\.fabricmc\.loader\.(?:impl\.)?launch\.knot\.KnotClient(?:$|\s|")') { $evidence = 'fabric-knot-client' }
+  elseif ($c -match '(?:^|\s|")(?:--launchTarget)\s+"?(?:forgeclient|neoforgeclient)(?:$|\s|")') { $evidence = 'forge-client-target' }
+  elseif ($c -match '(?:^|\s|")--gameDir(?:\s|=|")' -and $c -match '(?:^|\s|")--assetIndex(?:\s|=|")') { $evidence = 'java-game-arguments' }
+  if ($evidence -and $_.CreationDate) {
+    [pscustomobject]@{pid=[long]$_.ProcessId; executable=[string]$_.Name; identity=$_.CreationDate.ToUniversalTime().ToString('o'); evidence=$evidence}
+  }
+})
+ConvertTo-Json -InputObject $items -Depth 2 -Compress
+`;
+
+function requireWindows() {
+  if (process.platform !== 'win32') throw Error('PresentMon capture and process discovery require Windows. Offline analysis works on other platforms.');
+}
+
+function inspectConsole(executable, run = spawnSync) {
+  const result = run(executable, ['--help'], {
+    encoding: 'utf8', windowsHide: true, timeout: 5000, maxBuffer: 128 * 1024,
+    cwd: path.dirname(executable),
+  });
+  if (result.error) throw Error('Could not read PresentMon Console help. Check that the executable is accessible and responds to --help.');
+  // Console releases may write help to stderr and return 1 for --help.
+  const help = (result.stdout ?? '') + '\n' + (result.stderr ?? '');
+  const version = help.match(/^\s*PresentMon\s+v?(\d{1,6}\.\d{1,6}\.\d{1,6})(?:\s|$)/im)?.[1];
+  if (!version) throw Error('The selected executable did not identify itself as a versioned PresentMon Console.');
+  const advertised = new Set(help.match(/--[a-z0-9_]+/gi) ?? []);
+  const missing = OPTIONS.filter((option) => !advertised.has(option));
+  if (missing.length) throw Error('PresentMon ' + version + ' lacks required console flags: ' + missing.join(', ') + '. Use a compatible Console release.');
+  return { version, supportedOptions: [...OPTIONS] };
+}
+
+function locateConsole(explicit) {
+  const requested = explicit ?? process.env.REZEAL_PRESENTMON;
+  if (requested) {
+    const executable = path.resolve(requested);
+    if (!isConsole(executable)) throw Error('Expected a local PresentMon Console executable. Check --presentmon or REZEAL_PRESENTMON.');
+    return executable;
+  }
+
+  const directories = new Set((process.env.PATH ?? '').split(path.delimiter)
+    .map((directory) => directory.replace(/^"|"$/g, '')).filter((directory) => path.isAbsolute(directory)));
+  for (const root of [process.env.ProgramFiles, process.env['ProgramFiles(x86)']]) {
+    if (!root) continue;
+    directories.add(path.join(root, 'PresentMon'));
+    directories.add(path.join(root, 'Intel', 'PresentMon'));
+  }
+  const candidates = [];
+  for (const directory of directories) {
+    let entries;
+    try {
+      entries = fs.readdirSync(directory, { withFileTypes: true });
+    } catch (error) {
+      if (['ENOENT', 'EACCES', 'EPERM', 'ENOTDIR'].includes(error.code)) continue;
+      throw error;
+    }
+    for (const item of entries) {
+      const executable = path.join(directory, item.name);
+      if (item.isFile() && CONSOLE_NAME.test(item.name)) candidates.push(executable);
+    }
+  }
+  return [...new Set(candidates)];
+}
+
+function isConsole(executable) {
+  if (!CONSOLE_NAME.test(path.basename(executable))) return false;
+  return fs.lstatSync(executable, { throwIfNoEntry: false })?.isFile() === true;
+}
+
+function detectConsole(explicit) {
+  requireWindows();
+  const located = locateConsole(explicit);
+  if (typeof located === 'string') return { executable: located, ...inspectConsole(located) };
+  if (!located.length) throw Error('PresentMon Console was not found. Install it yourself from Intel or pass its local path with --presentmon.');
+  for (const executable of located) {
+    try {
+      return { executable, ...inspectConsole(executable) };
+    } catch {
+      // An installed GUI application can have a matching name. Try the next Console candidate.
+    }
+  }
+  throw Error('Installed PresentMon candidates did not advertise the required Console flags. Run doctor --presentmon with the Console executable.');
+}
+
+function windowsProcesses() {
+  requireWindows();
+  const powershell = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const result = spawnSync(powershell, [
+    '-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(PROCESS_QUERY, 'utf16le').toString('base64'),
+  ], { encoding: 'utf8', windowsHide: true, timeout: 10000, maxBuffer: 256 * 1024 });
+  if (result.status !== 0 || result.error) throw Error('Could not list Minecraft Java processes. Check local process-query permissions.');
+  try {
+    return JSON.parse(result.stdout.trim());
+  } catch {
+    throw Error('Could not read the Windows process list.');
+  }
+}
+
+function listMinecraft() {
+  return windowsProcesses().map(({ pid, executable, evidence }) => ({ pid, executable, evidence }));
+}
+
+function boundedInteger(value, min, max, label) {
+  if (!/^\d+$/.test(String(value)) || !Number.isSafeInteger(Number(value)) || Number(value) < min || Number(value) > max) {
+    throw Error(label + ' must be an integer from ' + min + ' to ' + max + '.');
+  }
+  return Number(value);
+}
+
+function captureArguments(pid, warmup, duration, outputFile, session) {
+  return [
+    '--process_id', String(pid), '--delay', String(warmup), '--timed', String(duration),
+    '--terminate_after_timed', '--terminate_on_proc_exit', '--v1_metrics',
+    '--no_track_input', '--no_console_stats', '--session_name', session, '--output_file', outputFile,
+  ];
+}
+
+function runCollector(executable, args, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(executable, args, { cwd: path.dirname(executable), windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+    let diagnostics = '';
+    let interrupted = false;
+    const stop = () => {
+      interrupted = true;
+      child.kill();
+    };
+    const timer = setTimeout(stop, timeoutMs);
+    process.once('SIGINT', stop);
+    child.stderr.on('data', (data) => {
+      if (diagnostics.length < 4096) diagnostics += data.toString().slice(0, 4096 - diagnostics.length);
+    });
+    const cleanup = () => {
+      clearTimeout(timer);
+      process.removeListener('SIGINT', stop);
+    };
+    child.once('error', () => {
+      cleanup();
+      reject(Error('Could not start PresentMon Console.'));
+    });
+    child.once('close', (code) => {
+      cleanup();
+      if (interrupted) reject(Error('PresentMon recording was cancelled or exceeded its time limit.'));
+      else if (code !== 0) {
+        const hint = /(?:denied|privilege|administrator|0x80070005)/i.test(diagnostics)
+          ? ' Windows denied access to the capture session. Review local ETW permissions.' : ' Check that the target is rendering and the collector can start a trace session.';
+        reject(Error('PresentMon failed (exit ' + code + ').' + hint));
+      } else resolve();
+    });
+  });
+}
+
+async function capture(options, dependencies = {}) {
+  const pid = boundedInteger(options.pid, 1, 4294967295, 'Process ID');
+  const warmup = boundedInteger(options.warmup, 0, 600, 'Warm-up seconds');
+  const duration = boundedInteger(options.duration, 1, 1800, 'Capture seconds');
+  const console = (dependencies.detect ?? detectConsole)(options.presentmon);
+  const findProcess = dependencies.processes ?? windowsProcesses;
+  const begin = findProcess().find((process) => process.pid === pid);
+  if (!begin) throw Error('PID is not listed as a running Minecraft Java candidate. Run processes first.');
+  const directory = path.resolve(options.out);
+  if (fs.existsSync(directory)) throw Error('Capture output already exists. Choose a new directory.');
+  fs.mkdirSync(directory);
+  const captureFile = path.join(directory, 'capture.csv');
+  const metadataFile = path.join(directory, 'capture.json');
+  const session = 'rezeal-' + randomUUID();
+  try {
+    const args = captureArguments(pid, warmup, duration, captureFile, session);
+    await (dependencies.run ?? runCollector)(console.executable, args, (warmup + duration + 30) * 1000);
+    const end = findProcess().find((process) => process.pid === pid);
+    if (end?.identity !== begin.identity) throw Error('The target exited or its PID was reused during capture.');
+    const bytes = read(captureFile);
+    const streams = presentMonStreams(bytes, pid);
+    if (!streams.some(({ rows }) => rows > 1)) throw Error('No recorded frame intervals for the selected PID.');
+    const metadata = {
+      schema: 1, type: 'rezeal-presentmon-capture',
+      observed: { processId: pid, processEvidence: begin.evidence, collectorVersion: console.version, csvSha256: createHash('sha256').update(bytes).digest('hex') },
+      requested: { delaySeconds: warmup, durationSeconds: duration },
+    };
+    fs.writeFileSync(metadataFile, JSON.stringify(metadata, null, 2) + '\n', { flag: 'wx' });
+    return metadata.type;
+  } catch (error) {
+    // Leave any partial CSV for local diagnosis. Only a complete capture gets capture.json.
+    if (error.code === 'ENOENT') throw Error('PresentMon returned without creating a CSV. Check Windows capture permissions and target rendering.');
+    throw error;
+  }
+}
+
+module.exports = { detectConsole, inspectConsole, listMinecraft, boundedInteger, captureArguments, capture };

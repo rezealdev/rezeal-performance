@@ -9,9 +9,9 @@
   "types": "./index.d.cts",
   "exports": { ".": { "types": "./index.d.cts", "default": "./api.cjs" } },
   "bin": { "rezeal-performance": "runs.cjs" },
-  "files": ["api.cjs", "index.d.cts", "reports.cjs", "runs.cjs", "series.cjs"],
+  "files": ["api.cjs", "capture.cjs", "index.d.cts", "reports.cjs", "runs.cjs", "series.cjs"],
   "scripts": {
-    "build": "node --check api.cjs && node --check runs.cjs && node --check example.cjs && node --check series.cjs && node --check reports.cjs && node --check examples/series.cjs",
+    "build": "node --check api.cjs && node --check runs.cjs && node --check capture.cjs && node --check example.cjs && node --check series.cjs && node --check reports.cjs && node --check examples/series.cjs",
     "test": "node --test",
     "example": "node example.cjs",
     "verify-package": "node tools/verify-package.cjs"
