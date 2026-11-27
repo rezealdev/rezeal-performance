@@ -5,13 +5,31 @@ const fs = require('node:fs');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
-const { capture, inspectConsole, captureArguments } = require('./capture.cjs');
+const { capture, inspectConsole, captureArguments, isConsole } = require('./capture.cjs');
 const { presentMonStreams, cli } = require('./runs.cjs');
 
 const consolePath = path.resolve('PresentMon-2.4.0.exe');
 const args = captureArguments(42, 60, 45, 'a file.csv', 'rezeal-local-test');
 const help = 'PresentMon 2.4.0\n' + args.filter((arg) => arg.startsWith('--')).join('\n');
 const csv = 'ProcessID,SwapChainAddress,MsBetweenPresents\n42,0xAA,0\n42,0xAA,10\n7,0xCC,70\n';
+
+test('discovery rejects the GUI executable without running it', (t) => {
+  const root = fs.mkdtempSync(path.join(tmpdir(), 'rezeal-console-metadata-'));
+  const file = path.join(root, 'PresentMon.exe');
+  t.after(() => { fs.rmSync(file, { force: true }); fs.rmdirSync(root); });
+  const header = Buffer.alloc(158);
+  header.write('MZ');
+  header.writeUInt32LE(64, 60);
+  header.writeUInt32LE(0x4550, 64);
+  header.writeUInt16LE(70, 64 + 20);
+  header.writeUInt16LE(0x20b, 64 + 24);
+  header.writeUInt16LE(2, 64 + 92);
+  fs.writeFileSync(file, header);
+  assert.equal(isConsole(file), false);
+  header.writeUInt16LE(3, 64 + 92);
+  fs.writeFileSync(file, header);
+  assert.equal(isConsole(file), true);
+});
 
 test('PresentMon probe requires a version and every exact Console switch', () => {
   const result = inspectConsole(consolePath, (file, argv, options) => {

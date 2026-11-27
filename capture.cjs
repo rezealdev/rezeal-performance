@@ -73,7 +73,7 @@ function locateConsole(explicit) {
     }
     for (const item of entries) {
       const executable = path.join(directory, item.name);
-      if (item.isFile() && CONSOLE_NAME.test(item.name)) candidates.push(executable);
+      if (item.isFile() && isConsole(executable)) candidates.push(executable);
     }
   }
   return [...new Set(candidates)];
@@ -81,7 +81,25 @@ function locateConsole(explicit) {
 
 function isConsole(executable) {
   if (!CONSOLE_NAME.test(path.basename(executable))) return false;
-  return fs.lstatSync(executable, { throwIfNoEntry: false })?.isFile() === true;
+  if (!fs.lstatSync(executable, { throwIfNoEntry: false })?.isFile()) return false;
+  let file;
+  try {
+    file = fs.openSync(executable, 'r');
+    const dos = Buffer.alloc(64);
+    if (fs.readSync(file, dos, 0, dos.length, 0) !== dos.length || dos.toString('ascii', 0, 2) !== 'MZ') return false;
+    const peOffset = dos.readUInt32LE(60);
+    if (peOffset < 64 || peOffset > 1024 * 1024) return false;
+    const pe = Buffer.alloc(94);
+    if (fs.readSync(file, pe, 0, pe.length, peOffset) !== pe.length || pe.readUInt32LE(0) !== 0x4550) return false;
+    const optionalHeader = pe.readUInt16LE(24);
+    return pe.readUInt16LE(20) >= 70 && (optionalHeader === 0x10b || optionalHeader === 0x20b)
+      && pe.readUInt16LE(92) === 3; // IMAGE_SUBSYSTEM_WINDOWS_CUI
+  } catch (error) {
+    if (['ENOENT', 'EACCES', 'EPERM'].includes(error.code)) return false;
+    throw error;
+  } finally {
+    if (file !== undefined) fs.closeSync(file);
+  }
 }
 
 function detectConsole(explicit) {
@@ -202,4 +220,4 @@ async function capture(options, dependencies = {}) {
   }
 }
 
-module.exports = { detectConsole, inspectConsole, listMinecraft, boundedInteger, captureArguments, capture };
+module.exports = { detectConsole, inspectConsole, listMinecraft, boundedInteger, captureArguments, capture, isConsole };

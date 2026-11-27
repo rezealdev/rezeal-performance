@@ -29,7 +29,9 @@ node runs.cjs processes
 node runs.cjs capture --pid 4200 --warmup 60 --duration 60 --out baseline-capture
 ```
 
-Replace the PID with the Minecraft Java process you intend to measure. The process list recognizes common client launch arguments and may omit clients that hide them. The capture command reads the local Console's help to check its reported version and required flags. It will wait the requested warm-up time, then record for the requested duration to a new directory. The tool leaves the game running, uses its own trace session, and requests neither elevation nor input tracking. If ETW access fails, resolve permissions separately. No PresentMon binary is included or downloaded.
+Replace the PID with the Minecraft Java process you intend to measure. The process list recognizes common client launch arguments and may omit clients that hide them. Discovery filters for Windows console binaries before running a help probe. The probe checks the collector's reported version and required switches.
+
+The capture command waits the requested warm-up time (0–600 seconds) and records for the requested duration (1–1,800 seconds) to a new directory. It leaves the game running, uses its own trace session, and requests neither elevation nor input tracking. If ETW access fails, resolve permissions separately. No PresentMon binary is included or downloaded.
 
 Use the same collector for both builds. A successful recording writes `capture.csv` and `capture.json`. The latter records the detected collector version and frame-file fingerprint separately from requested timing. A failed capture may leave an incomplete CSV without metadata. Stream selection and minimum frame coverage are checked on import and comparison.
 
