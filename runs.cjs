@@ -145,6 +145,33 @@ function compare(a,b){
  return {schema:1,type:'rezeal-performance-comparison',a:a.conditions.participant,b:b.conditions.participant,metrics,scope:'One matched pair only; repeat at least three alternating runs. No general superiority claim.',memory:'not measured: heap-at-export is not process peak',worldLoad:'not measured'};
 }
 function write(file,value){fs.writeFileSync(file,JSON.stringify(value,null,2)+'\n',{flag:'wx'});}
+
+function readJsonFile(filename, limit, label) {
+ let bytes;
+ try { bytes = read(filename, limit); }
+ catch { throw Error('Unable to read ' + label + ' as a bounded regular file.'); }
+ try { return JSON.parse(bytes); }
+ catch { throw Error('Invalid JSON in ' + label + '.'); }
+}
+
+function readSeriesManifest(filename) {
+ const manifest = readJsonFile(filename, 65536, 'series manifest');
+ fields(manifest, ['dataKind', 'pairs']);
+ need(Array.isArray(manifest.pairs)&&manifest.pairs.length>=1&&manifest.pairs.length<=100, 'Expected 1 to 100 matched pairs');
+ const folder = dirname(resolve(filename));
+ const pairs = manifest.pairs.map((pair, index) => {
+  try {
+   fields(pair, ['baseline', 'candidate']);
+   const load = (name, side) => {
+    need(typeof name==='string'&&name.length>0&&name.length<=1024, 'Invalid run filename');
+    return readJsonFile(resolve(folder, name), 65536, side + ' run');
+   };
+   return { baseline: load(pair.baseline, 'baseline'), candidate: load(pair.candidate, 'candidate') };
+  } catch (error) { throw Error('Pair ' + (index + 1) + ': ' + error.message); }
+ });
+ return { dataKind: manifest.dataKind, pairs };
+}
+
 const COMMAND_OPTIONS = new Map([
  ['import-presentmon', ['--csv', '--process-id', '--swapchain', '--collector-version', '--conditions', '--out']],
  ['qualify-core', ['--report', '--conditions', '--out']],
@@ -154,6 +181,7 @@ const COMMAND_OPTIONS = new Map([
  ['processes', []],
  ['capture', ['--pid', '--warmup', '--duration', '--out']],
  ['wizard', ['--out']],
+ ['gate', ['--manifest', '--policy', '--out']],
 ]);
 const OPTIONAL_OPTIONS = new Map([['doctor', ['--presentmon']], ['capture', ['--presentmon']]]);
 
@@ -184,24 +212,18 @@ function cli([command, ...args]) {
   pid: o['--pid'], warmup: o['--warmup'], duration: o['--duration'], out: o['--out'], presentmon: o['--presentmon'],
  });
  if (command === 'wizard') return require('./wizard.cjs').terminalWizard(o['--out']);
+ if (command === 'gate') {
+  const { evaluateGate, EXIT_CODES } = require('./gate.cjs');
+  const policy = readJsonFile(o['--policy'], 16384, 'gate policy');
+  const result = evaluateGate(() => readSeriesManifest(o['--manifest']), policy);
+  write(o['--out'], result);
+  return { message: result.type + ': ' + result.status, exitCode: EXIT_CODES[result.status] };
+ }
  if (command === 'compare-series') {
   const { compareSeries } = require('./series.cjs');
   const { renderReport } = require('./reports.cjs');
-  const manifest = JSON.parse(read(o['--manifest'], 65536));
-  fields(manifest, ['dataKind', 'pairs']);
-  need(Array.isArray(manifest.pairs)&&manifest.pairs.length>=1&&manifest.pairs.length<=100, 'Expected 1 to 100 matched pairs');
-  const folder = dirname(resolve(o['--manifest']));
-  const pairs = manifest.pairs.map((pair, index) => {
-   try {
-    fields(pair, ['baseline', 'candidate']);
-    const load = (filename) => {
-     need(typeof filename==='string'&&filename.length>0&&filename.length<=1024, 'Invalid run filename');
-     return JSON.parse(read(resolve(folder, filename), 65536));
-    };
-    return { baseline: load(pair.baseline), candidate: load(pair.candidate) };
-   } catch (error) { throw Error(`Pair ${index+1}: ${error.message}`); }
-  });
-  const result = compareSeries(pairs, { dataKind: manifest.dataKind });
+  const { pairs, dataKind } = readSeriesManifest(o['--manifest']);
+  const result = compareSeries(pairs, { dataKind });
   fs.writeFileSync(o['--out'], renderReport(result, o['--format']), { flag: 'wx' });
   return result.type;
  }
@@ -211,7 +233,14 @@ function cli([command, ...args]) {
 }
 module.exports={csv,stats,conditions,importPresentMon,qualifyCore,validate,compare,cli,presentMonStreams,read,FRAME_BOUNDS};
 if(require.main===module){
- (async () => console.log(await cli(process.argv.slice(2))))().catch(error => {
+ (async () => {
+  const result = await cli(process.argv.slice(2));
+  if (typeof result === 'string') console.log(result);
+  else {
+   console.log(result.message);
+   process.exitCode = result.exitCode;
+  }
+ })().catch(error => {
   console.error(error.message);
   process.exitCode=1;
  });

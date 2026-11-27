@@ -1,0 +1,12 @@
+{
+  "minPairs": 3,
+  "allowSynthetic": true,
+  "thresholds": {
+    "averageFps": {
+      "maxRegressionPct": 3
+    },
+    "p99Ms": {
+      "maxRegressionPct": 8
+    }
+  }
+}

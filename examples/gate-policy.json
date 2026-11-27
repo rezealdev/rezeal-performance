@@ -1,0 +1,17 @@
+{
+  "minPairs": 3,
+  "thresholds": {
+    "averageFps": {
+      "maxRegressionPct": 3
+    },
+    "low1Fps": {
+      "maxRegressionPct": 5
+    },
+    "p99Ms": {
+      "maxRegressionPct": 8
+    },
+    "stuttersOver100MsPerMinute": {
+      "maxRegressionAbsolute": 2
+    }
+  }
+}

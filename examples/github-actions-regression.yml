@@ -1,0 +1,25 @@
+# Place under .github/workflows to exercise the integration with synthetic inputs.
+# For a measured gate, supply a matched manifest from your capture workflow and
+# switch to examples/gate-policy.json. Never mark generated data as measured.
+name: Benchmark gate example
+on: [workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  benchmark-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+      - run: node examples/series.cjs demo-output
+      - run: node runs.cjs gate --manifest demo-output/manifest.json --policy examples/gate-policy.synthetic.json --out demo-output/gate.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: benchmark-gate-result
+          path: demo-output/gate.json
+          if-no-files-found: warn

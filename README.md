@@ -114,6 +114,27 @@ The HTML report also charts average FPS and displays the pooled frametime distri
 
 Run the same route for the same duration, alternate run order, and use at least three pairs to start inspecting repeatability. Small series and short percentile tails are flagged. The series uses descriptive statistics, so review the observed variation before acting on any difference.
 
+## Block performance regressions in CI
+
+Run the gate with a matched manifest and an explicit policy:
+
+```sh
+node runs.cjs gate --manifest matched-runs/manifest.json --policy examples/gate-policy.json --out gate.json
+```
+
+The [measured policy](examples/gate-policy.json) checks FPS loss, p99 increase, and absolute stutter-rate increase. Choose exactly one non-negative threshold per metric, either `maxRegressionPct` or `maxRegressionAbsolute`. A positive regression means worse performance. Lower FPS is worse, while higher frametime and stutter rates are worse. Use an absolute threshold when a baseline may be zero.
+
+The gate requires at least three matched pairs, comparable conditions, and run lengths within 10%. A regression needs at least two-thirds of pairs over threshold. Mixed results, missing metrics, and insufficient evidence are inconclusive. The 0.1% low rule requires at least 10,000 intervals per run. These checks express a repeatability policy and do not test statistical significance.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | all configured metrics pass |
+| 1 | invalid policy, invalid command, or unreadable output destination |
+| 2 | at least one confirmed threshold regression |
+| 3 | measurement evidence is inconclusive |
+
+The JSON result records each rule's status, threshold, and votes when available. Synthetic inputs are rejected by default. The [example workflow](examples/github-actions-regression.yml) uses a separate synthetic policy to exercise the integration. Upload only the generated gate result after reviewing it.
+
 ## Use the library
 
 Install a local copy from a separate Node project with `npm install ../rezeal-performance`, adjusting the path to the checkout. The CommonJS package exposes synchronous operations with TypeScript declarations. They throw errors for invalid inputs. TypeScript consumers can use NodeNext resolution and Node types.
@@ -149,7 +170,7 @@ console.log(compare(baseline, candidate).metrics);
 - An in-game report from Rezeal Client Core 34.2.0 with config schema 20 can be qualified with `node runs.cjs qualify-core --report run.json --conditions rezeal-conditions.json --out qualified.json`. Rezeal's internal collector uses approximate quantiles and cannot be compared with PresentMon.
 - Average FPS is interval count divided by total measured seconds. The 1% and 0.1% low FPS divide 1,000 by the mean of the slowest ceiling-sized tail in milliseconds. A series includes the 0.1% low summary only when every pair provides it and warns if any run has fewer than ten tail samples. The external p50, p95 and p99 use nearest rank. Stutters strictly over 50 ms and 100 ms are compared per minute. Long valid intervals stay in the calculation.
 - PresentMon measures presentation intervals. GPU frametime, process peak memory, total CPU time, and world-load time are outside the present capture scope. Heap at export is a point-in-time JVM measurement.
-- The CLI reads supplied files and writes reports. Errors exit with code 1 and existing output files are preserved. Legacy `compare` keeps its schema and metric keys. New PresentMon run JSON may include `frames.low01Fps` and `frames.histogram`. This release can read older reports. Older strict parsers may require an update to read new run JSON.
+- The CLI reads supplied files and writes reports. Command errors exit with code 1. The gate adds regression and inconclusive codes described above. Existing output files are preserved. Legacy `compare` keeps its schema and metric keys. New PresentMon run JSON may include `frames.low01Fps` and `frames.histogram`. This release can read older reports. Older strict parsers may require an update to read new run JSON.
 
 PresentMon captures presentation intervals. CapFrameX provides broader capture and frame analysis, and spark profiles Minecraft runtime behavior. This tool checks the conditions under which Java Edition captures were taken and packages paired results for code review without uploading inputs. [PresentMon](https://github.com/GameTechDev/PresentMon/blob/main/README-ConsoleApplication.md) · [CapFrameX](https://github.com/CXWorld/CapFrameX) · [spark](https://spark.lucko.me/)
 

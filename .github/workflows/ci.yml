@@ -20,4 +20,6 @@ jobs:
       - run: npm run build
       - run: npm test
       - run: npm run example
+      - run: node examples/series.cjs demo-output
+      - run: node runs.cjs gate --manifest demo-output/manifest.json --policy examples/gate-policy.synthetic.json --out demo-output/gate.json
       - run: npm run verify-package

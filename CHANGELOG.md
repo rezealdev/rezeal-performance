@@ -5,6 +5,7 @@
 - Detect an installed Windows PresentMon Console, list likely Minecraft Java processes, and record one selected process with explicit timing.
 - Add a terminal wizard for matched runs that records observed capture information separately from declared game conditions.
 - Report paired percentage changes, per-run FPS and p99 trends, coverage warnings, and frametime distributions when the inputs include interval counts.
+- Add a configurable regression gate with JSON output, repeatability rules, and a synthetic CI example.
 
 ## 0.2.0
 
