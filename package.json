@@ -1,16 +1,19 @@
 {
   "name": "rezeal-performance",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Local comparison of matched Minecraft client frame captures",
+  "license": "GPL-3.0-only",
   "private": true,
-  "engines": { "node": ">=24" },
+  "engines": { "node": "^22.0.0 || ^24.0.0 || ^26.0.0" },
   "main": "api.cjs",
-  "exports": "./api.cjs",
+  "types": "./index.d.cts",
+  "exports": { ".": { "types": "./index.d.cts", "default": "./api.cjs" } },
   "bin": { "rezeal-performance": "runs.cjs" },
-  "files": ["api.cjs", "runs.cjs"],
+  "files": ["api.cjs", "index.d.cts", "reports.cjs", "runs.cjs", "series.cjs"],
   "scripts": {
-    "build": "node --check api.cjs && node --check runs.cjs && node --check example.cjs",
+    "build": "node --check api.cjs && node --check runs.cjs && node --check example.cjs && node --check series.cjs && node --check reports.cjs && node --check examples/series.cjs",
     "test": "node --test",
-    "example": "node example.cjs"
+    "example": "node example.cjs",
+    "verify-package": "node tools/verify-package.cjs"
   }
 }

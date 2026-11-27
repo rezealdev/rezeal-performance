@@ -2,6 +2,7 @@
 'use strict';
 // Offline only: never starts Minecraft, changes settings, or elevates capture privileges.
 const fs=require('node:fs'),crypto=require('node:crypto');
+const { dirname, resolve } = require('node:path');
 const sha=b=>crypto.createHash('sha256').update(b).digest('hex');
 const LIMIT=32*1024*1024,MAX_ROWS=300000;
 function need(ok,message){if(!ok)throw Error(message);}
@@ -17,10 +18,17 @@ function csv(text){
  need(!quoted,'Unclosed CSV quote');if(field||row.length){row.push(field);rows.push(row);}need(rows.length>=2&&rows.length<=MAX_ROWS,'No samples or row limit');return rows;
 }
 const FIELDS=['participant','minecraft','javaMajor','hardwareSha256','worldSha256','settingsSha256','buildSha256','replaySha256','resolution','renderDistance','simulationDistance','fpsCap','vsync','warmupSeconds'];
+const PARTICIPANT = /^[a-zA-Z0-9][a-zA-Z0-9 _.()+-]{0,47}$/;
+const MINECRAFT = /^[a-zA-Z0-9][a-zA-Z0-9_.+-]{0,47}$/;
+const DIGEST = /^[a-f0-9]{64}$/;
+const COLLECTOR_VERSION = /^[0-9]{1,6}\.[0-9]{1,6}(?:\.[0-9]{1,6})?$/;
+
 function conditions(c){
  need(c&&typeof c==='object'&&!Array.isArray(c)&&Object.keys(c).length===FIELDS.length&&FIELDS.every(key=>Object.hasOwn(c,key)),'Explicit conditions with exactly the documented fields required');
- need(['vanilla','fabric-sodium','rezeal'].includes(c.participant)&&c.minecraft==='1.21.1'&&c.javaMajor===21,'Unsupported participant/Minecraft/Java');
- for(const k of ['hardwareSha256','worldSha256','settingsSha256','buildSha256','replaySha256'])need(typeof c[k]==='string'&&/^[a-f0-9]{64}$/.test(c[k]),'Invalid non-identifying fingerprint: '+k);
+ need(typeof c.participant==='string'&&c.participant===c.participant.trim()&&PARTICIPANT.test(c.participant),'Invalid participant label');
+ need(typeof c.minecraft==='string'&&MINECRAFT.test(c.minecraft)&&!/[\r\n]/.test(c.minecraft),'Invalid Minecraft version label');
+ need(Number.isSafeInteger(c.javaMajor)&&c.javaMajor>=1&&c.javaMajor<=999,'Invalid Java major version');
+ for(const k of ['hardwareSha256','worldSha256','settingsSha256','buildSha256','replaySha256'])need(typeof c[k]==='string'&&c[k].length===64&&DIGEST.test(c[k]),'Invalid non-identifying fingerprint: '+k);
  need(Array.isArray(c.resolution)&&c.resolution.length===2&&c.resolution.every(n=>Number.isSafeInteger(n)&&n>=320&&n<=16384),'Invalid resolution');
  for(const k of ['renderDistance','simulationDistance'])need(Number.isSafeInteger(c[k])&&c[k]>=2&&c[k]<=64,'Invalid distance');
  need(Number.isSafeInteger(c.fpsCap)&&c.fpsCap>=0&&c.fpsCap<=2000&&typeof c.vsync==='boolean','Invalid frame limit');
@@ -28,17 +36,23 @@ function conditions(c){
 }
 function stats(intervals){
  need(intervals.length>0&&intervals.every(n=>Number.isFinite(n)&&n>0),'Invalid frame intervals');
- const sorted=[...intervals].sort((a,b)=>a-b),sum=intervals.reduce((a,b)=>a+b,0),n=sorted.length,q=p=>sorted[Math.ceil(p*n)-1],count=Math.ceil(n*.01);
+ const sorted=[...intervals].sort((a,b)=>a-b),sum=intervals.reduce((a,b)=>a+b,0),n=sorted.length,q=p=>sorted[Math.ceil(p*n)-1];
  need(Number.isFinite(sum)&&sum>0,'Invalid aggregate coverage');
  const averageFps=1000*n/sum;
  need(Number.isFinite(averageFps)&&averageFps>0,'Invalid aggregate frame rate');
- return {samples:n,measuredMs:sum,averageFps,low1Fps:n>=100&&sum>=1000?1000/(sorted.slice(-count).reduce((a,b)=>a+b,0)/count):null,p50Ms:q(.5),p95Ms:q(.95),p99Ms:q(.99),dropped:0,stuttersOver50Ms:intervals.filter(n=>n>50).length,stuttersOver100Ms:intervals.filter(n=>n>100).length};
+ const lowFps = (fraction) => {
+  if (n < Math.round(1 / fraction) || sum < 1000) return null;
+  const count = Math.ceil(n * fraction);
+  const tailSum = sorted.slice(-count).reduce((total, interval) => total + interval, 0);
+  return 1000 / (tailSum / count);
+ };
+ return {samples:n,measuredMs:sum,averageFps,low1Fps:lowFps(.01),low01Fps:lowFps(.001),p50Ms:q(.5),p95Ms:q(.95),p99Ms:q(.99),dropped:0,stuttersOver50Ms:intervals.filter(n=>n>50).length,stuttersOver100Ms:intervals.filter(n=>n>100).length};
 }
 function ready(r){return !!(r.conditions&&r.frames.samples>=3000&&r.frames.measuredMs>=30000&&Number.isFinite(r.frames.low1Fps)&&r.frames.low1Fps>0&&r.frames.dropped===0&&r.session.excludedGaps===0);}
 function importPresentMon(bytes,{processId,swapchain,collectorVersion,runConditions}){
  need(Buffer.isBuffer(bytes)&&bytes.length<=LIMIT,'Input must be a CSV Buffer of at most 32 MiB');
  need(/^[1-9][0-9]*$/.test(String(processId))&&/^0x[0-9a-f]+$/i.test(swapchain??''),'Select exactly one process and swapchain');
- need(/^[0-9]+\.[0-9]+(?:\.[0-9]+)?$/.test(collectorVersion??''),'Explicit PresentMon version required');
+ need(typeof collectorVersion==='string'&&COLLECTOR_VERSION.test(collectorVersion)&&collectorVersion===collectorVersion.trim(),'Explicit PresentMon version required');
  const rows=csv(bytes.toString('utf8').replace(/^\uFEFF/,'')),header=rows.shift();need(new Set(header).size===header.length,'Duplicate CSV column');
  const indices=['ProcessID','SwapChainAddress','MsBetweenPresents'].map(k=>{const i=header.indexOf(k);need(i>=0,'Use PresentMon --v1_metrics; missing '+k);return i;});
  const intervals=[];let anchors=0,selected=0;
@@ -50,24 +64,26 @@ function importPresentMon(bytes,{processId,swapchain,collectorVersion,runConditi
   need(Number.isFinite(value)&&value>0,'Invalid selected interval; capture rejected without discarding stutter');intervals.push(value);
  }
  need(intervals.length>0,'No intervals for selected process/swapchain');
- const r={schema:1,type:'rezeal-performance-run',collector:{id:'presentmon-v1',version:collectorVersion,metric:'between-presents-ms',approximateQuantiles:false,maxBinRelativeWidth:0},client:{minecraft:'1.21.1',core:null,configSchema:null},frames:stats(intervals),session:{wallMs:null,excludedGaps:0,stopReason:'EXTERNAL_CAPTURE',excludedInitialAnchor:anchors},cpu:null,heapAtExport:null,worldLoadMs:null,conditions:conditions(runConditions),comparisonReady:false,inputSha256:sha(bytes)};
+ const declared = conditions(runConditions);
+ const r={schema:1,type:'rezeal-performance-run',collector:{id:'presentmon-v1',version:collectorVersion,metric:'between-presents-ms',approximateQuantiles:false,maxBinRelativeWidth:0},client:{minecraft:declared.minecraft,core:null,configSchema:null},frames:stats(intervals),session:{wallMs:null,excludedGaps:0,stopReason:'EXTERNAL_CAPTURE',excludedInitialAnchor:anchors},cpu:null,heapAtExport:null,worldLoadMs:null,conditions:declared,comparisonReady:false,inputSha256:sha(bytes)};
  r.comparisonReady=ready(r);return r;
 }
 function validate(r){
  fields(r,['schema','type','collector','client','frames','session','cpu','heapAtExport','worldLoadMs','conditions','comparisonReady'],['inputSha256']);
  need(r?.schema===1&&r.type==='rezeal-performance-run','Unsupported run');
- fields(r.client,['minecraft','core','configSchema']);need(r.client.minecraft==='1.21.1','Unsupported report Minecraft version');
- need(typeof r.comparisonReady==='boolean','Invalid readiness marker');if(r.inputSha256!==undefined)need(/^[a-f0-9]{64}$/.test(r.inputSha256),'Invalid capture fingerprint');
+ fields(r.client,['minecraft','core','configSchema']);need(typeof r.client.minecraft==='string'&&MINECRAFT.test(r.client.minecraft)&&!/[\r\n]/.test(r.client.minecraft),'Invalid report Minecraft version');
+ need(typeof r.comparisonReady==='boolean','Invalid readiness marker');if(r.inputSha256!==undefined)need(typeof r.inputSha256==='string'&&r.inputSha256.length===64&&DIGEST.test(r.inputSha256),'Invalid capture fingerprint');
  fields(r.collector,['id','metric','approximateQuantiles','maxBinRelativeWidth'],['version']);
  need(['presentmon-v1','rezeal-render-loop'].includes(r.collector?.id),'Unsupported collector');
- if(r.collector.id==='presentmon-v1')need(/^[0-9]+\.[0-9]+(?:\.[0-9]+)?$/.test(r.collector.version??''),'Missing external collector version');
+ if(r.collector.version!==undefined||r.collector.id==='presentmon-v1')need(typeof r.collector.version==='string'&&COLLECTOR_VERSION.test(r.collector.version)&&r.collector.version===r.collector.version.trim(),'Invalid collector version');
  need(r.collector.metric===(r.collector.id==='presentmon-v1'?'between-presents-ms':'frame-interval-ms'),'Collector metric mismatch');
  need(typeof r.collector.approximateQuantiles==='boolean'&&Number.isFinite(r.collector.maxBinRelativeWidth)&&r.collector.maxBinRelativeWidth>=0&&r.collector.maxBinRelativeWidth<=1&&(r.collector.approximateQuantiles?r.collector.maxBinRelativeWidth>0:r.collector.maxBinRelativeWidth===0),'Invalid quantile method');
  if(r.collector.id==='presentmon-v1')need(!r.collector.approximateQuantiles&&r.client.core===null&&r.client.configSchema===null,'Invalid external capture metadata');
- else need(r.client.core==='34.2.0'&&r.client.configSchema===20,'Unexpected Core metadata');
- const f=r.frames;fields(f,['samples','measuredMs','averageFps','low1Fps','p50Ms','p95Ms','p99Ms','dropped','stuttersOver50Ms','stuttersOver100Ms']);need(Number.isSafeInteger(f.samples)&&f.samples>0&&Number.isFinite(f.measuredMs)&&f.measuredMs>0,'Invalid sample coverage');
+ else need(r.client.minecraft==='1.21.1'&&r.client.core==='34.2.0'&&r.client.configSchema===20,'Unexpected Core metadata or Minecraft version');
+ const f=r.frames;fields(f,['samples','measuredMs','averageFps','low1Fps','p50Ms','p95Ms','p99Ms','dropped','stuttersOver50Ms','stuttersOver100Ms'],['low01Fps']);need(Number.isSafeInteger(f.samples)&&f.samples>0&&Number.isFinite(f.measuredMs)&&f.measuredMs>0,'Invalid sample coverage');
  for(const k of ['averageFps','p50Ms','p95Ms','p99Ms'])need(Number.isFinite(f[k])&&f[k]>0,'Invalid '+k);
  need(f.low1Fps===null||(Number.isFinite(f.low1Fps)&&f.low1Fps>0),'Invalid 1% low');
+ if(f.low01Fps!==undefined&&f.low01Fps!==null)need(Number.isFinite(f.low01Fps)&&f.low01Fps>0&&f.samples>=1000&&f.measuredMs>=1000&&f.low1Fps!==null&&f.low01Fps<=f.low1Fps*(1+1e-12),'Invalid 0.1% low');
  for(const k of ['dropped','stuttersOver50Ms','stuttersOver100Ms'])need(Number.isSafeInteger(f[k])&&f[k]>=0,'Invalid frame count');
  need(f.stuttersOver100Ms<=f.stuttersOver50Ms&&f.stuttersOver50Ms<=f.samples&&f.p50Ms<=f.p95Ms&&f.p95Ms<=f.p99Ms,'Inconsistent frame statistics');
  need(Math.abs(f.averageFps-1000*f.samples/f.measuredMs)<=Math.max(1e-6,f.averageFps*1e-6),'Mean FPS is inconsistent with sample coverage');
@@ -77,11 +93,11 @@ function validate(r){
  if(r.session.excludedInitialAnchor!==undefined)need([0,1].includes(r.session.excludedInitialAnchor),'Invalid initial anchor');
  if(r.heapAtExport!==null){const h=r.heapAtExport;fields(h,['usedBytes','committedBytes','scope']);need(Number.isSafeInteger(h.usedBytes)&&Number.isSafeInteger(h.committedBytes)&&h.usedBytes>=0&&h.committedBytes>=h.usedBytes&&h.committedBytes>0&&h.scope==='heap sample at export; not session peak or process resident memory','Invalid heap measurement');}
  if(r.cpu!==null){fields(r.cpu,['scope','tickSamples','tickMeanMs','tickMaxMs','hudSamples','hudMeanMs','hudMaxMs']);need(r.cpu.scope==='instrumented tick/HUD submission CPU time; not total process or GPU time','Invalid CPU scope');for(const k of ['tick','hud'])need(Number.isSafeInteger(r.cpu[k+'Samples'])&&r.cpu[k+'Samples']>=0&&nullable(r.cpu[k+'MeanMs'])&&nullable(r.cpu[k+'MaxMs']),'Invalid CPU measurement');}
- if(r.conditions!==null)conditions(r.conditions);return r;
+ if(r.conditions!==null){const declared=conditions(r.conditions);need(r.client.minecraft===declared.minecraft,'Report and conditions Minecraft versions differ');if(r.collector.id==='rezeal-render-loop')need(declared.javaMajor===21&&declared.participant==='rezeal','Core reports require Rezeal and Java 21');}return r;
 }
 function qualifyCore(r,c){
  validate(r);need(r.collector.id==='rezeal-render-loop'&&r.client?.core==='34.2.0'&&r.client?.configSchema===20,'Unexpected Core report');
- const result=structuredClone(r);result.conditions=conditions(c);need(c.participant==='rezeal','Core captures are Rezeal only');result.comparisonReady=ready(result);return result;
+ const result=structuredClone(r);result.conditions=conditions(c);validate(result);result.comparisonReady=ready(result);return result;
 }
 function compare(a,b){
  validate(a);validate(b);need(ready(a)&&ready(b),'Unqualified capture: conditions, uninterrupted >=30s and >=3000 frames required');
@@ -96,6 +112,7 @@ const COMMAND_OPTIONS = new Map([
  ['import-presentmon', ['--csv', '--process-id', '--swapchain', '--collector-version', '--conditions', '--out']],
  ['qualify-core', ['--report', '--conditions', '--out']],
  ['compare', ['--a', '--b', '--out']],
+ ['compare-series', ['--manifest', '--format', '--out']],
 ]);
 
 function cli([command, ...args]) {
@@ -117,6 +134,27 @@ function cli([command, ...args]) {
   o[option] = args[index + 1];
  }
  for (const option of expected) need(Object.hasOwn(o, option), `Missing required option: ${option}`);
+ if (command === 'compare-series') {
+  const { compareSeries } = require('./series.cjs');
+  const { renderReport } = require('./reports.cjs');
+  const manifest = JSON.parse(read(o['--manifest'], 65536));
+  fields(manifest, ['dataKind', 'pairs']);
+  need(Array.isArray(manifest.pairs)&&manifest.pairs.length>=1&&manifest.pairs.length<=100, 'Expected 1 to 100 matched pairs');
+  const folder = dirname(resolve(o['--manifest']));
+  const pairs = manifest.pairs.map((pair, index) => {
+   try {
+    fields(pair, ['baseline', 'candidate']);
+    const load = (filename) => {
+     need(typeof filename==='string'&&filename.length>0&&filename.length<=1024, 'Invalid run filename');
+     return JSON.parse(read(resolve(folder, filename), 65536));
+    };
+    return { baseline: load(pair.baseline), candidate: load(pair.candidate) };
+   } catch (error) { throw Error(`Pair ${index+1}: ${error.message}`); }
+  });
+  const result = compareSeries(pairs, { dataKind: manifest.dataKind });
+  fs.writeFileSync(o['--out'], renderReport(result, o['--format']), { flag: 'wx' });
+  return result.type;
+ }
  let result;if(command==='import-presentmon')result=importPresentMon(read(o['--csv']),{processId:o['--process-id'],swapchain:o['--swapchain'],collectorVersion:o['--collector-version'],runConditions:JSON.parse(read(o['--conditions'],16384))});
  else if(command==='qualify-core')result=qualifyCore(JSON.parse(read(o['--report'],16384)),JSON.parse(read(o['--conditions'],16384)));
  else result=compare(JSON.parse(read(o['--a'],65536)),JSON.parse(read(o['--b'],65536)));write(o['--out'],result);return result.type;

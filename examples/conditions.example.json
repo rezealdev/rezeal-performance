@@ -1,0 +1,19 @@
+{
+  "participant": "Mod build (before)",
+  "minecraft": "1.20.1",
+  "javaMajor": 17,
+  "hardwareSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "worldSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "settingsSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  "buildSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+  "replaySha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+  "resolution": [
+    1280,
+    720
+  ],
+  "renderDistance": 12,
+  "simulationDistance": 8,
+  "fpsCap": 0,
+  "vsync": false,
+  "warmupSeconds": 60
+}
