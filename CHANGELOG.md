@@ -3,6 +3,7 @@
 ## 0.3.0 · unreleased
 
 - Detect an installed Windows PresentMon Console, list likely Minecraft Java processes, and record one selected process with explicit timing.
+- Add a terminal wizard for matched runs that records observed capture information separately from declared game conditions.
 
 ## 0.2.0
 

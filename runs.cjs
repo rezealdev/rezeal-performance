@@ -140,6 +140,7 @@ const COMMAND_OPTIONS = new Map([
  ['doctor', []],
  ['processes', []],
  ['capture', ['--pid', '--warmup', '--duration', '--out']],
+ ['wizard', ['--out']],
 ]);
 const OPTIONAL_OPTIONS = new Map([['doctor', ['--presentmon']], ['capture', ['--presentmon']]]);
 
@@ -169,6 +170,7 @@ function cli([command, ...args]) {
  if (command === 'capture') return require('./capture.cjs').capture({
   pid: o['--pid'], warmup: o['--warmup'], duration: o['--duration'], out: o['--out'], presentmon: o['--presentmon'],
  });
+ if (command === 'wizard') return require('./wizard.cjs').terminalWizard(o['--out']);
  if (command === 'compare-series') {
   const { compareSeries } = require('./series.cjs');
   const { renderReport } = require('./reports.cjs');

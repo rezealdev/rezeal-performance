@@ -33,6 +33,17 @@ Replace the PID with the Minecraft Java process you intend to measure. The proce
 
 Use the same collector for both builds. A successful recording writes `capture.csv` and `capture.json`. The latter records the detected collector version and frame-file fingerprint separately from requested timing. A failed capture may leave an incomplete CSV without metadata. Stream selection and minimum frame coverage are checked on import and comparison.
 
+## Guide a matched benchmark
+
+```sh
+node runs.cjs wizard --out matched-runs
+node runs.cjs compare-series --manifest matched-runs/manifest.json --format html --out matched-runs/report.html
+```
+
+The interactive wizard asks for the shared Minecraft and Java setup, fingerprints, baseline and candidate aliases, and matched input pairs. Supply a complete capture directory or a PresentMon CSV for each run. The tool displays the swap chains found for the selected PID. Confirm which one belongs to the gameplay scene.
+
+The wizard records gameplay conditions and data kind as operator declarations in `wizard-evidence.json`. For an intact capture directory it reads the collector's reported version and requested timing after checking the CSV hash. A manual CSV requires the operator to declare its PID and collector version. The tool does not infer game settings, trust requested delay as actual warm-up, or sign provenance. Keep the evidence and raw CSVs local if they contain identifying metadata.
+
 ## Compare two game captures
 
 A useful test is checking a mod update against its previous build. Run both builds on the same system with the same game version, world copy, graphics settings, and camera route. Give each build its own build fingerprint. Use a label to describe each setup, such as Lunar Client, Badlion Client, OneClient, LabyMod, Prism profile, Fabric, Forge, or NeoForge. The analyzer reads the required CSV columns. Client integrations and game compatibility are outside its scope.
