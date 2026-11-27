@@ -37,6 +37,7 @@ export interface Frames {
   dropped: number;
   stuttersOver50Ms: number;
   stuttersOver100Ms: number;
+  histogram?: number[];
 }
 
 export interface Run {
@@ -102,6 +103,9 @@ export interface Series {
     metrics: SeriesMetrics<number>;
   }>;
   summary: SeriesMetrics<SummaryStats>;
+  percentChanges?: Partial<Record<keyof SeriesMetrics<number>, SummaryStats | null>>;
+  coverage?: { minFrames: number; minSeconds: number; maxSeconds: number };
+  distribution?: { upperBoundsMs: number[]; baseline: number[]; candidate: number[] } | null;
   warnings: string[];
 }
 

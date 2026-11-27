@@ -57,6 +57,11 @@ test('series uses paired medians and MAD without mutating reports or leaking fin
   assert.deepEqual(series.summary.p99Ms.difference, { median: -5, mad: 4, min: -11, max: -1 });
   assert.equal(series.pairs[0].metrics.low01Fps.a, 40);
   assert.equal(series.pairs[0].metrics.p50Ms.b, 10);
+  assert.ok(Math.abs(series.percentChanges.p99Ms.median - (-20)) < 1e-10);
+  assert.equal(series.percentChanges.stuttersOver100MsPerMinute, null);
+  assert.equal(series.coverage.minFrames, 3000);
+  assert.deepEqual(series.distribution.baseline, [0, 0, 8820, 60, 60, 60, 0, 0]);
+  assert.deepEqual(series.distribution.candidate, [0, 0, 8820, 120, 60, 0, 0, 0]);
   assert.match(series.warnings.join(' '), /fewer than ten tail samples/i);
   assert.doesNotMatch(JSON.stringify(series), /Sha256|0xAA|processId/i);
   assert.deepEqual(input, original);
@@ -81,12 +86,14 @@ test('rejects reused captures, mixed builds and mismatched conditions across pai
 test('keeps the schema 1 single-pair output and accepts old reports without 0.1% low', () => {
   const input = pairs();
   delete input[0].baseline.frames.low01Fps;
+  delete input[0].baseline.frames.histogram;
   const pair = compare(input[0].baseline, input[0].candidate);
   assert.deepEqual(Object.keys(pair.metrics), [
     'averageFps', 'low1Fps', 'p95Ms', 'p99Ms', 'stuttersOver50MsPerMinute', 'stuttersOver100MsPerMinute',
   ]);
   const series = compareSeries(input, synthetic);
   assert.equal(series.summary.low01Fps, undefined);
+  assert.equal(series.distribution, null);
   assert.match(series.warnings.join(' '), /summary omits this metric/);
   assert.throws(() => compareSeries([{ baseline: { ...input[0].baseline, conditions: null }, candidate: input[0].candidate }], synthetic), /Unqualified/);
 });
@@ -107,11 +114,21 @@ test('reports escape markup, preserve pair values and use no external resources'
   const html = renderReport(report, 'html');
   assert.match(html, /Content-Security-Policy/);
   assert.match(html, /<svg/);
+  assert.match(html, /Average FPS by matched pair/);
+  assert.match(html, /Frametime distribution/);
   assert.match(html, /&lt;script&gt;/);
   assert.doesNotMatch(html, /<script|https?:\/\//);
   assert.match(renderReport(report, 'markdown'), /&lt;script&gt;.*\\\|name/);
   assert.deepEqual(JSON.parse(renderReport(report, 'json')), report);
   assert.throws(() => renderReport(report, 'pdf'), /Invalid format/);
+});
+
+test('distribution counts retain long frames and inconsistent optional histograms fail validation', () => {
+  const capture = run('Baseline', 'e', 101, 150);
+  assert.equal(capture.frames.stuttersOver100Ms, 60);
+  assert.equal(capture.frames.histogram.at(-1), 60);
+  capture.frames.histogram[0]++;
+  assert.throws(() => validate(capture), /Invalid frametime histogram/);
 });
 
 test('CLI resolves run paths relative to the manifest, writes all formats and refuses overwrite', () => {

@@ -22,6 +22,7 @@ const PARTICIPANT = /^[a-zA-Z0-9][a-zA-Z0-9 _.()+-]{0,47}$/;
 const MINECRAFT = /^[a-zA-Z0-9][a-zA-Z0-9_.+-]{0,47}$/;
 const DIGEST = /^[a-f0-9]{64}$/;
 const COLLECTOR_VERSION = /^[0-9]{1,6}\.[0-9]{1,6}(?:\.[0-9]{1,6})?$/;
+const FRAME_BOUNDS = Object.freeze([5, 8.33, 16.67, 25, 33.33, 50, 100]);
 
 function conditions(c){
  need(c&&typeof c==='object'&&!Array.isArray(c)&&Object.keys(c).length===FIELDS.length&&FIELDS.every(key=>Object.hasOwn(c,key)),'Explicit conditions with exactly the documented fields required');
@@ -46,7 +47,13 @@ function stats(intervals){
   const tailSum = sorted.slice(-count).reduce((total, interval) => total + interval, 0);
   return 1000 / (tailSum / count);
  };
- return {samples:n,measuredMs:sum,averageFps,low1Fps:lowFps(.01),low01Fps:lowFps(.001),p50Ms:q(.5),p95Ms:q(.95),p99Ms:q(.99),dropped:0,stuttersOver50Ms:intervals.filter(n=>n>50).length,stuttersOver100Ms:intervals.filter(n=>n>100).length};
+ const histogram = Array(FRAME_BOUNDS.length + 1).fill(0);
+ let bucket = 0;
+ for (const interval of sorted) {
+  while (bucket < FRAME_BOUNDS.length && interval > FRAME_BOUNDS[bucket]) bucket++;
+  histogram[bucket]++;
+ }
+ return {samples:n,measuredMs:sum,averageFps,low1Fps:lowFps(.01),low01Fps:lowFps(.001),p50Ms:q(.5),p95Ms:q(.95),p99Ms:q(.99),dropped:0,stuttersOver50Ms:histogram.at(-2)+histogram.at(-1),stuttersOver100Ms:histogram.at(-1),histogram};
 }
 function ready(r){return !!(r.conditions&&r.frames.samples>=3000&&r.frames.measuredMs>=30000&&Number.isFinite(r.frames.low1Fps)&&r.frames.low1Fps>0&&r.frames.dropped===0&&r.session.excludedGaps===0);}
 
@@ -104,12 +111,18 @@ function validate(r){
  need(typeof r.collector.approximateQuantiles==='boolean'&&Number.isFinite(r.collector.maxBinRelativeWidth)&&r.collector.maxBinRelativeWidth>=0&&r.collector.maxBinRelativeWidth<=1&&(r.collector.approximateQuantiles?r.collector.maxBinRelativeWidth>0:r.collector.maxBinRelativeWidth===0),'Invalid quantile method');
  if(r.collector.id==='presentmon-v1')need(!r.collector.approximateQuantiles&&r.client.core===null&&r.client.configSchema===null,'Invalid external capture metadata');
  else need(r.client.minecraft==='1.21.1'&&r.client.core==='34.2.0'&&r.client.configSchema===20,'Unexpected Core metadata or Minecraft version');
- const f=r.frames;fields(f,['samples','measuredMs','averageFps','low1Fps','p50Ms','p95Ms','p99Ms','dropped','stuttersOver50Ms','stuttersOver100Ms'],['low01Fps']);need(Number.isSafeInteger(f.samples)&&f.samples>0&&Number.isFinite(f.measuredMs)&&f.measuredMs>0,'Invalid sample coverage');
+ const f=r.frames;fields(f,['samples','measuredMs','averageFps','low1Fps','p50Ms','p95Ms','p99Ms','dropped','stuttersOver50Ms','stuttersOver100Ms'],['low01Fps','histogram']);need(Number.isSafeInteger(f.samples)&&f.samples>0&&Number.isFinite(f.measuredMs)&&f.measuredMs>0,'Invalid sample coverage');
  for(const k of ['averageFps','p50Ms','p95Ms','p99Ms'])need(Number.isFinite(f[k])&&f[k]>0,'Invalid '+k);
  need(f.low1Fps===null||(Number.isFinite(f.low1Fps)&&f.low1Fps>0),'Invalid 1% low');
  if(f.low01Fps!==undefined&&f.low01Fps!==null)need(Number.isFinite(f.low01Fps)&&f.low01Fps>0&&f.samples>=1000&&f.measuredMs>=1000&&f.low1Fps!==null&&f.low01Fps<=f.low1Fps*(1+1e-12),'Invalid 0.1% low');
  for(const k of ['dropped','stuttersOver50Ms','stuttersOver100Ms'])need(Number.isSafeInteger(f[k])&&f[k]>=0,'Invalid frame count');
  need(f.stuttersOver100Ms<=f.stuttersOver50Ms&&f.stuttersOver50Ms<=f.samples&&f.p50Ms<=f.p95Ms&&f.p95Ms<=f.p99Ms,'Inconsistent frame statistics');
+ if(f.histogram!==undefined){
+  const bins=f.histogram;
+  need(Array.isArray(bins)&&bins.length===FRAME_BOUNDS.length+1&&[...bins].every(n=>Number.isSafeInteger(n)&&n>=0)
+   &&bins.reduce((sum,n)=>sum+n,0)===f.samples&&bins.at(-1)===f.stuttersOver100Ms
+   &&bins.at(-1)+bins.at(-2)===f.stuttersOver50Ms,'Invalid frametime histogram');
+ }
  need(Math.abs(f.averageFps-1000*f.samples/f.measuredMs)<=Math.max(1e-6,f.averageFps*1e-6),'Mean FPS is inconsistent with sample coverage');
  fields(r.session,['wallMs','excludedGaps','stopReason'],['excludedInitialAnchor']);need(Number.isSafeInteger(r.session.excludedGaps)&&r.session.excludedGaps>=0,'Invalid session');
  const nullable=n=>n===null||Number.isFinite(n)&&n>=0;
@@ -196,7 +209,7 @@ function cli([command, ...args]) {
  else if(command==='qualify-core')result=qualifyCore(JSON.parse(read(o['--report'],16384)),JSON.parse(read(o['--conditions'],16384)));
  else result=compare(JSON.parse(read(o['--a'],65536)),JSON.parse(read(o['--b'],65536)));write(o['--out'],result);return result.type;
 }
-module.exports={csv,stats,conditions,importPresentMon,qualifyCore,validate,compare,cli,presentMonStreams,read};
+module.exports={csv,stats,conditions,importPresentMon,qualifyCore,validate,compare,cli,presentMonStreams,read,FRAME_BOUNDS};
 if(require.main===module){
  (async () => console.log(await cli(process.argv.slice(2))))().catch(error => {
   console.error(error.message);

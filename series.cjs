@@ -1,7 +1,7 @@
 'use strict';
 
 const { createHash } = require('node:crypto');
-const { compare } = require('./runs.cjs');
+const { compare, FRAME_BOUNDS } = require('./runs.cjs');
 
 function median(values) {
   const sorted = [...values].sort((a, b) => a - b);
@@ -18,6 +18,25 @@ function summarize(values) {
     min: Math.min(...values),
     max: Math.max(...values),
   };
+}
+
+function pairedPercent(a, b) {
+  if (a === 0) return null;
+  const value = ((b - a) / a) * 100;
+  return Number.isFinite(value) ? value : null;
+}
+
+function frametimeDistribution(pairs) {
+  const captures = pairs.flatMap(({ baseline, candidate }) => [baseline.frames, candidate.frames]);
+  if (!captures.every((frames) => frames.histogram)) return null;
+  const totals = { baseline: Array(FRAME_BOUNDS.length + 1).fill(0), candidate: Array(FRAME_BOUNDS.length + 1).fill(0) };
+  for (const pair of pairs) {
+    for (const side of ['baseline', 'candidate']) {
+      pair[side].frames.histogram.forEach((count, index) => { totals[side][index] += count; });
+    }
+  }
+  if (!Object.values(totals).every(bins => Number.isSafeInteger(bins.reduce((sum, n) => sum + n, 0)))) return null;
+  return { upperBoundsMs: [...FRAME_BOUNDS], ...totals };
 }
 
 function canonical(value) {
@@ -88,14 +107,23 @@ function compareSeries(pairs, { dataKind } = {}) {
   }
 
   const summary = {};
+  const percentChanges = {};
   const metrics = Object.keys(details[0].metrics).filter((name) => name !== 'low01Fps');
   if (availableTailPairs === pairs.length) metrics.push('low01Fps');
   for (const name of metrics) {
     summary[name] = Object.fromEntries(['a', 'b', 'difference'].map((side) =>
       [side, summarize(details.map((pair) => pair.metrics[name][side]))]));
+    const relative = details.map((pair) => pairedPercent(pair.metrics[name].a, pair.metrics[name].b));
+    percentChanges[name] = relative.every((value) => value !== null) ? summarize(relative) : null;
   }
 
   const warnings = [];
+  const distribution = frametimeDistribution(pairs);
+  const coverage = details.flatMap(({ baseline, candidate }) => [baseline, candidate]);
+  const minFrames = Math.min(...coverage.map((run) => run.samples));
+  const durations = coverage.map((run) => run.measuredMs);
+  const minSeconds = Math.min(...durations) / 1000;
+  const maxSeconds = Math.max(...durations) / 1000;
   if (dataKind === 'synthetic') warnings.push('Synthetic inputs. No Minecraft performance was measured.');
   if (pairs.length < 3) warnings.push('Fewer than three matched pairs. Use at least three alternating pairs to inspect repeatability.');
   if (availableTailPairs < pairs.length) warnings.push('0.1% low is missing in at least one pair. The series summary omits this metric.');
@@ -103,6 +131,9 @@ function compareSeries(pairs, { dataKind } = {}) {
     warnings.push('At least one 0.1% low uses fewer than ten tail samples. Treat it as exploratory.');
   }
   if (first.baseline.collector.approximateQuantiles) warnings.push('The collector estimates frametime percentiles.');
+  if (maxSeconds > minSeconds * 1.1) warnings.push('Run lengths differ by more than 10%. Check that each capture covers the same route.');
+  if (Object.values(percentChanges).some((value) => value === null)) warnings.push('Some percentage changes are unavailable, for example when a baseline stutter rate is zero.');
+  if (!distribution) warnings.push('Frametime distribution is unavailable unless all runs include compatible interval counts.');
   warnings.push('Conditions and data provenance are operator declarations. These summaries do not establish statistical significance.');
 
   const { minecraft, javaMajor, resolution, renderDistance, simulationDistance, fpsCap, vsync, warmupSeconds } = first.baseline.conditions;
@@ -116,8 +147,11 @@ function compareSeries(pairs, { dataKind } = {}) {
     collector: { ...first.baseline.collector },
     pairs: details,
     summary,
+    percentChanges,
+    coverage: { minFrames, minSeconds, maxSeconds },
+    distribution,
     warnings,
   };
 }
 
-module.exports = { compareSeries };
+module.exports = { compareSeries, pairedPercent };
