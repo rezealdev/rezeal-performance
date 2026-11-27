@@ -3,6 +3,8 @@ coverage/
 demo-output/
 *.tgz
 *.csv
+capture.json
+wizard-evidence.json
 .env
 .env.*
 *.log

@@ -33,7 +33,7 @@ Replace the PID with the Minecraft Java process you intend to measure. The proce
 
 The capture command waits the requested warm-up time (0–600 seconds) and records for the requested duration (1–1,800 seconds) to a new directory. It leaves the game running, uses its own trace session, and requests neither elevation nor input tracking. If ETW access fails, resolve permissions separately. No PresentMon binary is included or downloaded.
 
-Use the same collector for both builds. A successful recording writes `capture.csv` and `capture.json`. The latter records the detected collector version and frame-file fingerprint separately from requested timing. A failed capture may leave an incomplete CSV without metadata. Stream selection and minimum frame coverage are checked on import and comparison.
+Use the same collector for both builds and store real captures outside the Git checkout. A successful recording writes `capture.csv` and `capture.json`. The latter records the detected collector version and frame-file fingerprint separately from requested timing. A failed capture may leave an incomplete CSV without metadata. Stream selection and minimum frame coverage are checked on import and comparison.
 
 ## Guide a matched benchmark
 
@@ -131,7 +131,7 @@ The gate requires at least three matched pairs, comparable conditions, and run l
 | Exit code | Meaning |
 |---|---|
 | 0 | all configured metrics pass |
-| 1 | invalid policy, invalid command, or unreadable output destination |
+| 1 | invalid policy, invalid command, or failed output write |
 | 2 | at least one confirmed threshold regression |
 | 3 | measurement evidence is inconclusive |
 
