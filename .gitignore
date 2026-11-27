@@ -1,5 +1,6 @@
 node_modules/
 coverage/
+demo-output/
 *.tgz
 *.csv
 .env

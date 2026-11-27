@@ -1,6 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
+
+- Accept user-defined labels and declared Java Edition and Java versions for external captures. Comparisons require matched versions.
+- Compare series with medians, MAD and min/max. Calculate 0.1% lows when coverage allows and retain the previous single-pair output.
+- Export JSON, Markdown and a standalone HTML report with a p99 chart.
+- Include TypeScript declarations and run the suite on Node 22, 24, and 26.
+
+## 0.1.0 · local baseline
 
 - Separate the benchmark importer from the Rezeal workspace and expose a package API and command-line help.
 - Apply the CSV size limit through the library API as well as the CLI.

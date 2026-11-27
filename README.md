@@ -1,25 +1,27 @@
 # Rezeal Performance
 
-Compare Minecraft client frame captures taken under the same conditions. Rezeal Performance imports one gameplay stream from an Intel PresentMon CSV, calculates frame pacing metrics, and rejects comparisons when the recorded test conditions or collector differ. It is intended for mod, modpack, and client maintainers who want to review changes using the same measurement protocol.
+Compare frame pacing before and after a Minecraft Java mod, modpack, or client change. Rezeal Performance checks whether Intel PresentMon captures used matching conditions, then summarizes paired FPS, frametime, and stutter results. Share the report as JSON, Markdown, or standalone HTML without uploading captures.
 
 The tool originated in Rezeal's performance tooling. It works without the Rezeal launcher or client. Rezeal's in-game exporter is an optional input.
 
-## Get started
+## Try a comparison
 
-From a copy of this repository, use Node.js 24 or later. There are no npm dependencies to install.
+Use Node.js 22, 24, or 26 and run these commands from the checkout. The example needs no Minecraft installation or npm dependencies.
 
 ```sh
-npm run build
-npm test
-npm run example
-node runs.cjs --help
+node examples/series.cjs demo-output
+node runs.cjs compare-series --manifest demo-output/manifest.json --format html --out demo-output/report.html
 ```
 
-The example imports two synthetic captures and prints a comparison. Its p99 frame intervals are 25 ms and 15 ms by construction. These values show how to read the output. Actual game performance requires your own measurements.
+Open `demo-output/report.html` in a browser. The screenshot shows the summary and p99 chart for three synthetic pairs. All values are generated to illustrate the report. Actual game performance requires your own measurements.
+
+![Synthetic example of a paired benchmark report with metrics and a p99 frametime chart](docs/synthetic-report.png)
+
+This project is prepared for source distribution through GitHub. npm registry publication is a separate decision. The package manifest prevents npm publishing while allowing local installation.
 
 ## Compare two game captures
 
-A useful test is checking a mod update against its previous build. Run both builds on the same system with the same game version, world copy, graphics settings, and camera route. Give each build its own build fingerprint. The command also supports comparing Vanilla, Fabric with Sodium, and Rezeal.
+A useful test is checking a mod update against its previous build. Run both builds on the same system with the same game version, world copy, graphics settings, and camera route. Give each build its own build fingerprint. Use a label to describe each setup, such as Lunar Client, Badlion Client, OneClient, LabyMod, Prism profile, Fabric, Forge, or NeoForge. The analyzer reads the required CSV columns. Client integrations and game compatibility are outside its scope.
 
 1. Use the same pinned version of Intel PresentMon Console on Windows. Capture one process and one gameplay swap chain using `--v1_metrics`. The CSV must contain `ProcessID`, `SwapChainAddress`, and `MsBetweenPresents`. The PIDs and swap chain addresses may differ between runs.
 2. Warm up for at least 60 seconds after the world has loaded. Capture at least 30 uninterrupted seconds and 3,000 intervals per run. Alternate the order of builds and take at least three matched pairs before interpreting a trend.
@@ -57,11 +59,37 @@ Use exactly these fields. Replace placeholder hashes with 64-character lowercase
 }
 ```
 
-Allowed participant labels are `vanilla`, `fabric-sodium`, and `rezeal`. Build fingerprints and participant labels may differ. The other conditions must match. A frame cap of zero means uncapped. Conditions are supplied by the operator and should be checked against the actual setup.
+Start with [the example conditions file](examples/conditions.example.json). Use project or build aliases of up to 48 ASCII characters. Labels start with a letter or digit and can contain spaces, periods, underscores, parentheses, plus signs, and hyphens. Enter a Minecraft version identifier such as `1.20.1` or `24w14a` and the integer Java major version. Build fingerprints and participant labels may differ between groups. All other conditions must match throughout one series. A frame cap of zero means uncapped. The checks compare operator declarations, so confirm the actual settings.
+
+## Compare a series and share the report
+
+Generate the synthetic inputs once using the quick start above. Use the same manifest to see the other report formats:
+
+```sh
+node runs.cjs compare-series --manifest demo-output/manifest.json --format markdown --out demo-output/report.md
+node runs.cjs compare-series --manifest demo-output/manifest.json --format json --out demo-output/report.json
+```
+
+For measured runs, import every CSV and write a manifest using their run JSON filenames:
+
+```json
+{
+  "dataKind": "measured",
+  "pairs": [
+    { "baseline": "before-1.json", "candidate": "after-1.json" },
+    { "baseline": "before-2.json", "candidate": "after-2.json" },
+    { "baseline": "before-3.json", "candidate": "after-3.json" }
+  ]
+}
+```
+
+Paths resolve relative to the manifest. Each series accepts 1 to 100 pairs. Use distinct captures with one build per side. Duplicate CSV contents or identical legacy capture summaries are rejected. The report shows separate baseline and candidate medians and the median of the within-pair differences. A delta is always candidate minus baseline. JSON includes each run's sample count and duration, min/max, and median absolute deviation (MAD). MAD is the median distance from the median in the original metric units. HTML charts each pair's p99 sample. It opens offline and includes an accessible table. The shared outputs omit input paths, process IDs, capture and build fingerprints, and frame-level data. Review your labels before sharing.
+
+Run the same route for the same duration, alternate run order, and use at least three pairs to start inspecting repeatability. Small series and short percentile tails are flagged. The series uses descriptive statistics, so review the observed variation before acting on any difference.
 
 ## Use the library
 
-Install a local copy from a separate Node project with `npm install ../rezeal-performance`, adjusting the path to the checkout. The CommonJS package exposes four synchronous operations. They throw errors for invalid inputs.
+Install a local copy from a separate Node project with `npm install ../rezeal-performance`, adjusting the path to the checkout. The CommonJS package exposes synchronous operations with TypeScript declarations. They throw errors for invalid inputs. TypeScript consumers can use NodeNext resolution and Node types.
 
 ```javascript
 const fs = require('node:fs');
@@ -85,17 +113,21 @@ console.log(compare(baseline, candidate).metrics);
 - `validate(run)` checks the schema and returns the input run on success.
 - `compare(a, b)` returns the metrics for one matched pair without altering either input.
 - `qualifyCore(report, conditions)` returns a copy of a supported Rezeal report with conditions attached.
+- `compareSeries(pairs, { dataKind })` analyzes explicit `{ baseline, candidate }` pairs, where each side is a run object.
+- `renderReport(series, format)` returns a `json`, `markdown`, or `html` string.
 
 ## Supported inputs and limits
 
-- The capture protocol covers Minecraft 1.21.1 with Java 21. PresentMon capture is a Windows workflow. Analysis of the CSV and JSON is separate from capture.
+- External captures may declare different Minecraft and Java versions across separate studies. A comparison requires exact agreement on both. PresentMon capture is a Windows workflow. The test suite has been verified on Windows and GitHub Actions is configured for Windows and Linux.
 - An in-game report from Rezeal Client Core 34.2.0 with config schema 20 can be qualified with `node runs.cjs qualify-core --report run.json --conditions rezeal-conditions.json --out qualified.json`. Rezeal's internal collector uses approximate quantiles and cannot be compared with PresentMon.
-- Average FPS uses the number of intervals and their total time. The 1% low uses the mean of the slowest 1% of intervals, rounded up to a whole sample count. The external percentiles use nearest rank. Stutters are counted at 50 ms and 100 ms thresholds and compared per minute.
+- Average FPS is interval count divided by total measured seconds. The 1% and 0.1% low FPS divide 1,000 by the mean of the slowest ceiling-sized tail in milliseconds. A series includes the 0.1% low summary only when every pair provides it and warns if any run has fewer than ten tail samples. The external p50, p95 and p99 use nearest rank. Stutters strictly over 50 ms and 100 ms are compared per minute. Long valid intervals stay in the calculation.
 - PresentMon measures presentation intervals. GPU frametime, process peak memory, total CPU time, and world-load time are outside the present capture scope. Heap at export is a point-in-time JVM measurement.
-- The CLI reads supplied files and writes reports. Capture, game launch, game settings, and driver configuration are handled separately.
+- The CLI reads supplied files and writes reports. Errors exit with code 1 and existing output files are preserved. Legacy `compare` keeps its schema and metric keys. New PresentMon run JSON adds optional `frames.low01Fps`. This release can read older reports. Older strict parsers may require an update to read new run JSON.
 
-See [PresentMon's console documentation](https://github.com/GameTechDev/PresentMon/blob/main/README-ConsoleApplication.md) for capture options and CSV fields.
+PresentMon captures presentation intervals. CapFrameX provides broader capture and frame analysis, and spark profiles Minecraft runtime behavior. This tool checks the conditions under which Java Edition captures were taken and packages paired results for code review without uploading inputs. [PresentMon](https://github.com/GameTechDev/PresentMon/blob/main/README-ConsoleApplication.md) · [CapFrameX](https://github.com/CXWorld/CapFrameX) · [spark](https://spark.lucko.me/)
 
 ## Contributing and license
 
-See [contributing](CONTRIBUTING.md), [security reporting](SECURITY.md), and the [changelog](CHANGELOG.md). The proposed license for review is [GPL-3.0-only](LICENSE). Licensing and release approval are pending.
+See [contributing](CONTRIBUTING.md), our [code of conduct](CODE_OF_CONDUCT.md), [security reporting](SECURITY.md), the [roadmap](ROADMAP.md), and the [changelog](CHANGELOG.md).
+
+Rezeal Performance is licensed under [GPL-3.0-only](LICENSE). This repository contains the standalone benchmarking toolkit. Rezeal and DistroCheck product sources are outside this release.
