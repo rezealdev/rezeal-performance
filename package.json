@@ -1,0 +1,16 @@
+{
+  "name": "rezeal-performance",
+  "version": "0.1.0",
+  "description": "Local comparison of matched Minecraft client frame captures",
+  "private": true,
+  "engines": { "node": ">=24" },
+  "main": "api.cjs",
+  "exports": "./api.cjs",
+  "bin": { "rezeal-performance": "runs.cjs" },
+  "files": ["api.cjs", "runs.cjs"],
+  "scripts": {
+    "build": "node --check api.cjs && node --check runs.cjs && node --check example.cjs",
+    "test": "node --test",
+    "example": "node example.cjs"
+  }
+}

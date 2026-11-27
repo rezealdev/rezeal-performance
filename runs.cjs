@@ -1,0 +1,125 @@
+#!/usr/bin/env node
+'use strict';
+// Offline only: never starts Minecraft, changes settings, or elevates capture privileges.
+const fs=require('node:fs'),crypto=require('node:crypto');
+const sha=b=>crypto.createHash('sha256').update(b).digest('hex');
+const LIMIT=32*1024*1024,MAX_ROWS=300000;
+function need(ok,message){if(!ok)throw Error(message);}
+function fields(value,required,optional=[]){need(value&&typeof value==='object'&&!Array.isArray(value)&&required.every(k=>Object.hasOwn(value,k))&&Object.keys(value).every(k=>required.includes(k)||optional.includes(k)),'Invalid report fields');}
+function read(file,max=LIMIT){const s=fs.lstatSync(file);need(s.isFile()&&!s.isSymbolicLink()&&s.size<=max,'Input must be a bounded regular file');return fs.readFileSync(file);}
+function csv(text){
+ const rows=[];let row=[],field='',quoted=false,closed=false;
+ for(let i=0;i<text.length;i++){const c=text[i];if(quoted){if(c==='"'){if(text[i+1]==='"'){field+='"';i++;}else{quoted=false;closed=true;}}else field+=c;continue;}
+  if(c==='"'){need(!field&&!closed,'Malformed CSV quote');quoted=true;continue;}
+  if(c===','||c==='\n'||c==='\r'){row.push(field);field='';closed=false;if(c!==','){if(c==='\r'&&text[i+1]==='\n')i++;if(row.some(v=>v!==''))rows.push(row);row=[];need(rows.length<=MAX_ROWS,'CSV row limit');}continue;}
+  need(!closed,'Data after closing CSV quote');field+=c;
+ }
+ need(!quoted,'Unclosed CSV quote');if(field||row.length){row.push(field);rows.push(row);}need(rows.length>=2&&rows.length<=MAX_ROWS,'No samples or row limit');return rows;
+}
+const FIELDS=['participant','minecraft','javaMajor','hardwareSha256','worldSha256','settingsSha256','buildSha256','replaySha256','resolution','renderDistance','simulationDistance','fpsCap','vsync','warmupSeconds'];
+function conditions(c){
+ need(c&&typeof c==='object'&&!Array.isArray(c)&&Object.keys(c).length===FIELDS.length&&FIELDS.every(key=>Object.hasOwn(c,key)),'Explicit conditions with exactly the documented fields required');
+ need(['vanilla','fabric-sodium','rezeal'].includes(c.participant)&&c.minecraft==='1.21.1'&&c.javaMajor===21,'Unsupported participant/Minecraft/Java');
+ for(const k of ['hardwareSha256','worldSha256','settingsSha256','buildSha256','replaySha256'])need(typeof c[k]==='string'&&/^[a-f0-9]{64}$/.test(c[k]),'Invalid non-identifying fingerprint: '+k);
+ need(Array.isArray(c.resolution)&&c.resolution.length===2&&c.resolution.every(n=>Number.isSafeInteger(n)&&n>=320&&n<=16384),'Invalid resolution');
+ for(const k of ['renderDistance','simulationDistance'])need(Number.isSafeInteger(c[k])&&c[k]>=2&&c[k]<=64,'Invalid distance');
+ need(Number.isSafeInteger(c.fpsCap)&&c.fpsCap>=0&&c.fpsCap<=2000&&typeof c.vsync==='boolean','Invalid frame limit');
+ need(Number.isFinite(c.warmupSeconds)&&c.warmupSeconds>=60&&c.warmupSeconds<=3600,'At least 60 seconds warmup required');return structuredClone(c);
+}
+function stats(intervals){
+ need(intervals.length>0&&intervals.every(n=>Number.isFinite(n)&&n>0),'Invalid frame intervals');
+ const sorted=[...intervals].sort((a,b)=>a-b),sum=intervals.reduce((a,b)=>a+b,0),n=sorted.length,q=p=>sorted[Math.ceil(p*n)-1],count=Math.ceil(n*.01);
+ need(Number.isFinite(sum)&&sum>0,'Invalid aggregate coverage');
+ const averageFps=1000*n/sum;
+ need(Number.isFinite(averageFps)&&averageFps>0,'Invalid aggregate frame rate');
+ return {samples:n,measuredMs:sum,averageFps,low1Fps:n>=100&&sum>=1000?1000/(sorted.slice(-count).reduce((a,b)=>a+b,0)/count):null,p50Ms:q(.5),p95Ms:q(.95),p99Ms:q(.99),dropped:0,stuttersOver50Ms:intervals.filter(n=>n>50).length,stuttersOver100Ms:intervals.filter(n=>n>100).length};
+}
+function ready(r){return !!(r.conditions&&r.frames.samples>=3000&&r.frames.measuredMs>=30000&&Number.isFinite(r.frames.low1Fps)&&r.frames.low1Fps>0&&r.frames.dropped===0&&r.session.excludedGaps===0);}
+function importPresentMon(bytes,{processId,swapchain,collectorVersion,runConditions}){
+ need(Buffer.isBuffer(bytes)&&bytes.length<=LIMIT,'Input must be a CSV Buffer of at most 32 MiB');
+ need(/^[1-9][0-9]*$/.test(String(processId))&&/^0x[0-9a-f]+$/i.test(swapchain??''),'Select exactly one process and swapchain');
+ need(/^[0-9]+\.[0-9]+(?:\.[0-9]+)?$/.test(collectorVersion??''),'Explicit PresentMon version required');
+ const rows=csv(bytes.toString('utf8').replace(/^\uFEFF/,'')),header=rows.shift();need(new Set(header).size===header.length,'Duplicate CSV column');
+ const indices=['ProcessID','SwapChainAddress','MsBetweenPresents'].map(k=>{const i=header.indexOf(k);need(i>=0,'Use PresentMon --v1_metrics; missing '+k);return i;});
+ const intervals=[];let anchors=0,selected=0;
+ for(const row of rows){need(row.length===header.length,'CSV column count changed');if(row[indices[0]]!==String(processId)||row[indices[1]].toLowerCase()!==swapchain.toLowerCase())continue;
+  const raw=row[indices[2]].trim();
+  const value=/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(raw)?Number(raw):NaN;
+  selected++;
+  if(selected===1&&(/^[+-]?(?:0+(?:\.0*)?|\.0+)(?:e[+-]?\d+)?$/i.test(raw)||raw==='NA')){anchors++;continue;}
+  need(Number.isFinite(value)&&value>0,'Invalid selected interval; capture rejected without discarding stutter');intervals.push(value);
+ }
+ need(intervals.length>0,'No intervals for selected process/swapchain');
+ const r={schema:1,type:'rezeal-performance-run',collector:{id:'presentmon-v1',version:collectorVersion,metric:'between-presents-ms',approximateQuantiles:false,maxBinRelativeWidth:0},client:{minecraft:'1.21.1',core:null,configSchema:null},frames:stats(intervals),session:{wallMs:null,excludedGaps:0,stopReason:'EXTERNAL_CAPTURE',excludedInitialAnchor:anchors},cpu:null,heapAtExport:null,worldLoadMs:null,conditions:conditions(runConditions),comparisonReady:false,inputSha256:sha(bytes)};
+ r.comparisonReady=ready(r);return r;
+}
+function validate(r){
+ fields(r,['schema','type','collector','client','frames','session','cpu','heapAtExport','worldLoadMs','conditions','comparisonReady'],['inputSha256']);
+ need(r?.schema===1&&r.type==='rezeal-performance-run','Unsupported run');
+ fields(r.client,['minecraft','core','configSchema']);need(r.client.minecraft==='1.21.1','Unsupported report Minecraft version');
+ need(typeof r.comparisonReady==='boolean','Invalid readiness marker');if(r.inputSha256!==undefined)need(/^[a-f0-9]{64}$/.test(r.inputSha256),'Invalid capture fingerprint');
+ fields(r.collector,['id','metric','approximateQuantiles','maxBinRelativeWidth'],['version']);
+ need(['presentmon-v1','rezeal-render-loop'].includes(r.collector?.id),'Unsupported collector');
+ if(r.collector.id==='presentmon-v1')need(/^[0-9]+\.[0-9]+(?:\.[0-9]+)?$/.test(r.collector.version??''),'Missing external collector version');
+ need(r.collector.metric===(r.collector.id==='presentmon-v1'?'between-presents-ms':'frame-interval-ms'),'Collector metric mismatch');
+ need(typeof r.collector.approximateQuantiles==='boolean'&&Number.isFinite(r.collector.maxBinRelativeWidth)&&r.collector.maxBinRelativeWidth>=0&&r.collector.maxBinRelativeWidth<=1&&(r.collector.approximateQuantiles?r.collector.maxBinRelativeWidth>0:r.collector.maxBinRelativeWidth===0),'Invalid quantile method');
+ if(r.collector.id==='presentmon-v1')need(!r.collector.approximateQuantiles&&r.client.core===null&&r.client.configSchema===null,'Invalid external capture metadata');
+ else need(r.client.core==='34.2.0'&&r.client.configSchema===20,'Unexpected Core metadata');
+ const f=r.frames;fields(f,['samples','measuredMs','averageFps','low1Fps','p50Ms','p95Ms','p99Ms','dropped','stuttersOver50Ms','stuttersOver100Ms']);need(Number.isSafeInteger(f.samples)&&f.samples>0&&Number.isFinite(f.measuredMs)&&f.measuredMs>0,'Invalid sample coverage');
+ for(const k of ['averageFps','p50Ms','p95Ms','p99Ms'])need(Number.isFinite(f[k])&&f[k]>0,'Invalid '+k);
+ need(f.low1Fps===null||(Number.isFinite(f.low1Fps)&&f.low1Fps>0),'Invalid 1% low');
+ for(const k of ['dropped','stuttersOver50Ms','stuttersOver100Ms'])need(Number.isSafeInteger(f[k])&&f[k]>=0,'Invalid frame count');
+ need(f.stuttersOver100Ms<=f.stuttersOver50Ms&&f.stuttersOver50Ms<=f.samples&&f.p50Ms<=f.p95Ms&&f.p95Ms<=f.p99Ms,'Inconsistent frame statistics');
+ need(Math.abs(f.averageFps-1000*f.samples/f.measuredMs)<=Math.max(1e-6,f.averageFps*1e-6),'Mean FPS is inconsistent with sample coverage');
+ fields(r.session,['wallMs','excludedGaps','stopReason'],['excludedInitialAnchor']);need(Number.isSafeInteger(r.session.excludedGaps)&&r.session.excludedGaps>=0,'Invalid session');
+ const nullable=n=>n===null||Number.isFinite(n)&&n>=0;
+ need(nullable(r.worldLoadMs)&&nullable(r.session.wallMs)&&['MANUAL','CAPACITY','DURATION','WORLD_CHANGE','EXTERNAL_CAPTURE'].includes(r.session.stopReason),'Invalid session measurement');
+ if(r.session.excludedInitialAnchor!==undefined)need([0,1].includes(r.session.excludedInitialAnchor),'Invalid initial anchor');
+ if(r.heapAtExport!==null){const h=r.heapAtExport;fields(h,['usedBytes','committedBytes','scope']);need(Number.isSafeInteger(h.usedBytes)&&Number.isSafeInteger(h.committedBytes)&&h.usedBytes>=0&&h.committedBytes>=h.usedBytes&&h.committedBytes>0&&h.scope==='heap sample at export; not session peak or process resident memory','Invalid heap measurement');}
+ if(r.cpu!==null){fields(r.cpu,['scope','tickSamples','tickMeanMs','tickMaxMs','hudSamples','hudMeanMs','hudMaxMs']);need(r.cpu.scope==='instrumented tick/HUD submission CPU time; not total process or GPU time','Invalid CPU scope');for(const k of ['tick','hud'])need(Number.isSafeInteger(r.cpu[k+'Samples'])&&r.cpu[k+'Samples']>=0&&nullable(r.cpu[k+'MeanMs'])&&nullable(r.cpu[k+'MaxMs']),'Invalid CPU measurement');}
+ if(r.conditions!==null)conditions(r.conditions);return r;
+}
+function qualifyCore(r,c){
+ validate(r);need(r.collector.id==='rezeal-render-loop'&&r.client?.core==='34.2.0'&&r.client?.configSchema===20,'Unexpected Core report');
+ const result=structuredClone(r);result.conditions=conditions(c);need(c.participant==='rezeal','Core captures are Rezeal only');result.comparisonReady=ready(result);return result;
+}
+function compare(a,b){
+ validate(a);validate(b);need(ready(a)&&ready(b),'Unqualified capture: conditions, uninterrupted >=30s and >=3000 frames required');
+ for(const key of ['id','version','metric','approximateQuantiles','maxBinRelativeWidth'])need(a.collector[key]===b.collector[key],'Different collector/metric/version/quantile method; collect all participants with the same external collector');
+ for(const key of FIELDS.filter(k=>!['participant','buildSha256'].includes(k)))need(JSON.stringify(a.conditions[key])===JSON.stringify(b.conditions[key]),'Conditions differ: '+key);
+ const metrics={};for(const key of ['averageFps','low1Fps','p95Ms','p99Ms'])metrics[key]={a:a.frames[key],b:b.frames[key],difference:b.frames[key]-a.frames[key]};
+ for(const [name,key]of [['stuttersOver50MsPerMinute','stuttersOver50Ms'],['stuttersOver100MsPerMinute','stuttersOver100Ms']]){const x=a.frames[key]*60000/a.frames.measuredMs,y=b.frames[key]*60000/b.frames.measuredMs;metrics[name]={a:x,b:y,difference:y-x};}
+ return {schema:1,type:'rezeal-performance-comparison',a:a.conditions.participant,b:b.conditions.participant,metrics,scope:'One matched pair only; repeat at least three alternating runs. No general superiority claim.',memory:'not measured: heap-at-export is not process peak',worldLoad:'not measured'};
+}
+function write(file,value){fs.writeFileSync(file,JSON.stringify(value,null,2)+'\n',{flag:'wx'});}
+const COMMAND_OPTIONS = new Map([
+ ['import-presentmon', ['--csv', '--process-id', '--swapchain', '--collector-version', '--conditions', '--out']],
+ ['qualify-core', ['--report', '--conditions', '--out']],
+ ['compare', ['--a', '--b', '--out']],
+]);
+
+function cli([command, ...args]) {
+ if (!command || ((command === '--help' || command === '-h') && args.length === 0)) {
+  const usage = Array.from(COMMAND_OPTIONS, ([name, options]) =>
+   `  rezeal-performance ${name} ${options.map(option => `${option} <value>`).join(' ')}`);
+  return ['Usage:', ...usage].join('\n');
+ }
+
+ const expected = COMMAND_OPTIONS.get(command);
+ need(expected, 'Unknown command. Use --help to list commands.');
+ need(args.length % 2 === 0, 'Options need explicit values. Use --help for usage.');
+ const o = Object.create(null);
+ for (let index = 0; index < args.length; index += 2) {
+  const option = args[index];
+  need(expected.includes(option), 'Unknown option for this command. Use --help for usage.');
+  need(!Object.hasOwn(o, option), `Duplicate option: ${option}`);
+  need(args[index + 1] !== '', `Missing value for ${option}`);
+  o[option] = args[index + 1];
+ }
+ for (const option of expected) need(Object.hasOwn(o, option), `Missing required option: ${option}`);
+ let result;if(command==='import-presentmon')result=importPresentMon(read(o['--csv']),{processId:o['--process-id'],swapchain:o['--swapchain'],collectorVersion:o['--collector-version'],runConditions:JSON.parse(read(o['--conditions'],16384))});
+ else if(command==='qualify-core')result=qualifyCore(JSON.parse(read(o['--report'],16384)),JSON.parse(read(o['--conditions'],16384)));
+ else result=compare(JSON.parse(read(o['--a'],65536)),JSON.parse(read(o['--b'],65536)));write(o['--out'],result);return result.type;
+}
+module.exports={csv,stats,conditions,importPresentMon,qualifyCore,validate,compare,cli};
+if(require.main===module){try{console.log(cli(process.argv.slice(2)));}catch(e){console.error(e.message);process.exitCode=1;}}
