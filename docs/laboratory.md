@@ -24,7 +24,7 @@ PresentMon Console v2.4.0 documents CSV output to stdout. The application keeps 
 
 ### PresentMon 2.4.0 CSV
 
-Rezeal uses only the three selection and interval fields. Header matching is case-insensitive and duplicate columns are rejected, including duplicates of optional fields. The capture fingerprint covers the original bytes. The default v2 `FrameTime` column has a different meaning and does not substitute for the present interval.
+Rezeal uses only the three selection and interval fields. Header matching is case-insensitive and duplicate columns are rejected, including duplicates of optional fields. The capture fingerprint covers the original bytes. PresentMon 2.4.0 also writes `MsBetweenPresents` with neither metric flag set. The `--v2_metrics` column `FrameTime` has a different meaning and cannot substitute for the present interval.
 
 | PresentMon v1 columns | Meaning and units |
 | --- | --- |
