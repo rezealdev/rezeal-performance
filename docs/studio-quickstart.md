@@ -1,5 +1,7 @@
 # Rezeal Performance Studio
 
+For application targets, Live Monitor and multi-candidate sessions, use the [laboratory guide](laboratory.md).
+
 ## Try the workflow
 
 Start the portable Windows x64 build with `Start-Rezeal-Performance.cmd`, or run `node runs.cjs studio` from the source directory and open the local URL in your browser. Keep the terminal open. Ctrl+C closes the server and cancels an active recording. You can choose a separate local data directory with `--data <directory>`. Run `studio --open yes` on Windows to explicitly open the default browser.

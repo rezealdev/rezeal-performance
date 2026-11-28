@@ -1,7 +1,7 @@
 {
   "name": "rezeal-performance",
-  "version": "0.4.1",
-  "description": "Local comparison of matched Minecraft client frame captures",
+  "version": "0.5.0",
+  "description": "Local performance laboratory for matched game and application frame captures",
   "license": "GPL-3.0-only",
   "private": true,
   "engines": { "node": "^22.0.0 || ^24.0.0 || ^26.0.0" },
@@ -9,9 +9,9 @@
   "types": "./index.d.cts",
   "exports": { ".": { "types": "./index.d.cts", "default": "./api.cjs" } },
   "bin": { "rezeal-performance": "runs.cjs" },
-  "files": ["api.cjs", "capture.cjs", "gate.cjs", "index.d.cts", "reports.cjs", "runs.cjs", "series.cjs", "wizard.cjs", "studio"],
+  "files": ["api.cjs", "capture.cjs", "gate.cjs", "index.d.cts", "laboratory.cjs", "reports.cjs", "runs.cjs", "series.cjs", "telemetry.cjs", "wizard.cjs", "studio"],
   "scripts": {
-    "build": "node --check api.cjs && node --check runs.cjs && node --check capture.cjs && node --check wizard.cjs && node --check gate.cjs && node --check example.cjs && node --check series.cjs && node --check reports.cjs && node --check examples/series.cjs && node --check studio/server.cjs && node --check studio/storage.cjs && node --check studio/demo.cjs && node --check studio/app.js",
+    "build": "node --check api.cjs && node --check runs.cjs && node --check capture.cjs && node --check wizard.cjs && node --check gate.cjs && node --check example.cjs && node --check series.cjs && node --check reports.cjs && node --check laboratory.cjs && node --check telemetry.cjs && node --check examples/series.cjs && node --check studio/server.cjs && node --check studio/storage.cjs && node --check studio/demo.cjs && node --check studio/app.js",
     "test": "node --test",
     "example": "node example.cjs",
     "verify-package": "node tools/verify-package.cjs"

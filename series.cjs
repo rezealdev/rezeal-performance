@@ -47,7 +47,7 @@ function canonical(value) {
 
 function captureKey(run) {
   if (run.inputSha256) return 'input:' + run.inputSha256;
-  const { comparisonReady, conditions, ...capture } = run;
+  const { comparisonReady, conditions, dataKind, ...capture } = run;
   return 'summary:' + createHash('sha256').update(JSON.stringify(canonical(capture))).digest('hex');
 }
 
@@ -67,6 +67,9 @@ function compareSeries(pairs, { dataKind } = {}) {
     try {
       const { baseline, candidate } = pair;
       const paired = compare(baseline, candidate);
+      if ([baseline, candidate].some(run => run.dataKind && run.dataKind !== dataKind)) {
+        throw Error('Run provenance differs from the declared series origin');
+      }
       if (index > 0) {
         compare(first.baseline, baseline);
         compare(first.candidate, candidate);
@@ -124,7 +127,8 @@ function compareSeries(pairs, { dataKind } = {}) {
   const durations = coverage.map((run) => run.measuredMs);
   const minSeconds = Math.min(...durations) / 1000;
   const maxSeconds = Math.max(...durations) / 1000;
-  if (dataKind === 'synthetic') warnings.push('Synthetic inputs. No Minecraft performance was measured.');
+  if (dataKind === 'synthetic') warnings.push(first.baseline.conditions.application
+    ? 'Synthetic inputs. No application performance was measured.' : 'Synthetic inputs. No Minecraft performance was measured.');
   if (pairs.length < 3) warnings.push('Fewer than three matched pairs. Use at least three alternating pairs to inspect repeatability.');
   if (availableTailPairs < pairs.length) warnings.push('0.1% low is missing in at least one pair. The series summary omits this metric.');
   else if (pairs.some(({ baseline, candidate }) => Math.min(baseline.frames.samples, candidate.frames.samples) < 10000)) {
@@ -136,14 +140,15 @@ function compareSeries(pairs, { dataKind } = {}) {
   if (!distribution) warnings.push('Frametime distribution is unavailable unless all runs include compatible interval counts.');
   warnings.push('Conditions and data provenance are operator declarations. These summaries do not establish statistical significance.');
 
-  const { minecraft, javaMajor, resolution, renderDistance, simulationDistance, fpsCap, vsync, warmupSeconds } = first.baseline.conditions;
+  const { application, minecraft, javaMajor, resolution, renderDistance, simulationDistance, fpsCap, vsync, warmupSeconds } = first.baseline.conditions;
   return {
     schema: 1,
     type: 'rezeal-performance-series',
     dataKind,
     baselineLabel: first.baseline.conditions.participant,
     candidateLabel: first.candidate.conditions.participant,
-    conditions: { minecraft, javaMajor, resolution: [...resolution], renderDistance, simulationDistance, fpsCap, vsync, warmupSeconds },
+    conditions: { ...(application ? { application } : { minecraft, javaMajor, renderDistance, simulationDistance }),
+      resolution: [...resolution], fpsCap, vsync, warmupSeconds },
     collector: { ...first.baseline.collector },
     pairs: details,
     summary,
@@ -154,4 +159,4 @@ function compareSeries(pairs, { dataKind } = {}) {
   };
 }
 
-module.exports = { compareSeries, pairedPercent };
+module.exports = { compareSeries, pairedPercent, canonical };

@@ -35,8 +35,8 @@ function relative(report, metric) {
 function conditionLines(report) {
   const c = report.conditions;
   const lines = [
-    'Minecraft ' + c.minecraft + ' / Java ' + c.javaMajor,
-    c.resolution.join(' × ') + ' / render distance ' + c.renderDistance + ' / simulation distance ' + c.simulationDistance,
+    c.application ?? ('Minecraft ' + c.minecraft + ' / Java ' + c.javaMajor),
+    c.resolution.join(' × ') + (c.application ? '' : ' / render distance ' + c.renderDistance + ' / simulation distance ' + c.simulationDistance),
     'FPS cap ' + (c.fpsCap || 'uncapped') + ' / VSync ' + (c.vsync ? 'on' : 'off') + ' / warm-up ' + c.warmupSeconds + ' s',
     'Collector ' + report.collector.id + (report.collector.version ? ' ' + report.collector.version : ''),
   ];
@@ -50,7 +50,7 @@ function conditionLines(report) {
 
 function renderMarkdown(report) {
   const lines = [
-    '# Minecraft benchmark series', '',
+    report.conditions.application ? '# Application benchmark series' : '# Minecraft benchmark series', '',
     '**' + markdown(report.dataKind) + '** · ' + report.pairs.length + ' matched pairs.',
     '', ...conditionLines(report).map((line) => '- ' + markdown(line)), '',
     '| Metric | Baseline median (' + markdown(report.baselineLabel) + ') | Candidate median (' + markdown(report.candidateLabel)
@@ -113,7 +113,19 @@ function distributionTable(distribution) {
     + '</tr></thead><tbody>' + rows.join('') + '</tbody></table></div>';
 }
 
-function renderHtml(report) {
+const REPORT_STYLE = 'body{font:1rem/1.55 system-ui;margin:2rem auto;padding:0 1rem;max-width:58rem;color:#222;background:#fdfdfd}'
+  + 'section,figure{margin:2rem 0}table{width:100%;border-collapse:collapse}th,td{padding:.45rem;text-align:left;border-bottom:1px solid #ccc}'
+  + 'td{font-variant-numeric:tabular-nums}.scroll{overflow-x:auto}svg{width:100%;min-width:23rem;background:#fff;border:1px solid #ddd}'
+  + 'svg text{font:13px system-ui;text-anchor:end;fill:#333}line{stroke:#ddd}polyline{fill:none;stroke-width:2}.baseline{color:#2359bb}.candidate{color:#9b3f23}'
+  + '.distribution td{min-width:8rem}.bar{display:block;width:var(--bar);height:.25rem;background:#2359bb}.distribution td:last-child .bar{background:#9b3f23}';
+function reportHtml(title, body) {
+  return '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
+    + '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'">'
+    + '<title>' + html(title) + '</title><style>' + REPORT_STYLE + ' pre{white-space:pre-wrap;overflow-wrap:anywhere}</style>'
+    + '<main><h1>' + html(title) + '</h1>' + body + '</main></html>\n';
+}
+
+function seriesHtmlBody(report) {
   const rows = Object.entries(report.summary).map(([key, values]) =>
     '<tr><th scope="row">' + html(METRICS[key] ?? key) + '</th>'
     + [values.a.median, values.b.median, values.difference.median, values.difference.mad]
@@ -121,14 +133,7 @@ function renderHtml(report) {
   const pairs = report.pairs.map(({ pair, metrics, baseline, candidate }) =>
     '<tr>' + [pair, metrics.averageFps.a, metrics.averageFps.b, metrics.p99Ms.a, metrics.p99Ms.b,
       baseline.samples, candidate.samples].map((value) => '<td>' + html(number(value)) + '</td>').join('') + '</tr>').join('');
-  return '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
-    + '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'">'
-    + '<title>Minecraft benchmark series</title><style>body{font:1rem/1.55 system-ui;margin:2rem auto;padding:0 1rem;max-width:58rem;color:#222;background:#fdfdfd}'
-    + 'section,figure{margin:2rem 0}table{width:100%;border-collapse:collapse}th,td{padding:.45rem;text-align:left;border-bottom:1px solid #ccc}'
-    + 'td{font-variant-numeric:tabular-nums}.scroll{overflow-x:auto}svg{width:100%;min-width:23rem;background:#fff;border:1px solid #ddd}'
-    + 'svg text{font:13px system-ui;text-anchor:end;fill:#333}line{stroke:#ddd}polyline{fill:none;stroke-width:2}.baseline{color:#2359bb}.candidate{color:#9b3f23}'
-    + '.distribution td{min-width:8rem}.bar{display:block;width:var(--bar);height:.25rem;background:#2359bb}.distribution td:last-child .bar{background:#9b3f23}</style>'
-    + '<main><h1>Minecraft benchmark series</h1><p><strong>' + html(report.dataKind)
+  return '<p><strong>' + html(report.dataKind)
     + '</strong> · ' + html(number(report.pairs.length)) + ' matched pairs</p><ul>'
     + conditionLines(report).map((line) => '<li>' + html(line) + '</li>').join('') + '</ul>'
     + '<section><h2>Series summary</h2><div class="scroll"><table><thead><tr><th>Metric</th><th>Baseline median (' + html(report.baselineLabel)
@@ -142,15 +147,15 @@ function renderHtml(report) {
     + '<th>Baseline samples</th><th>Candidate samples</th></tr></thead><tbody>' + pairs + '</tbody></table></div></section>'
     + '<section><h2>Frametime distribution</h2>' + distributionTable(report.distribution) + '</section>'
     + '<section><h2>Interpretation</h2><ul>' + report.warnings.map((warning) => '<li>' + html(warning) + '</li>').join('')
-    + '</ul></section></main></html>\n';
+    + '</ul></section>';
 }
 
 function renderReport(report, format) {
   if (report?.type !== 'rezeal-performance-series') throw Error('Expected a benchmark series report');
   if (format === 'json') return JSON.stringify(report, null, 2) + '\n';
   if (format === 'markdown') return renderMarkdown(report);
-  if (format === 'html') return renderHtml(report);
+  if (format === 'html') return reportHtml(report.conditions.application ? 'Application benchmark series' : 'Minecraft benchmark series', seriesHtmlBody(report));
   throw Error('Invalid format. Use json, markdown, or html.');
 }
 
-module.exports = { renderReport };
+module.exports = { renderReport, html, markdown, reportHtml, seriesHtmlBody };

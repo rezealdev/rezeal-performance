@@ -244,6 +244,10 @@ test('synthetic capture is cancellable, preserves its provenance, and can be dec
   const info = (await app.request('capture-info?id=' + second.id)).body;
   assert.equal(info.dataKind, 'synthetic');
   assert.equal(info.streams[0].samples, 10000);
+  const summary = await app.request('frame-summary?id=' + second.id + '&stream=' + info.streams[0].swapchain);
+  assert.equal(summary.status, 200);
+  assert.equal(summary.body.frames.samples, 10000);
+  assert.equal(summary.body.dataKind, 'synthetic');
 
   const saved = await app.request('import', {
     id: second.id, swapchain: info.streams[0].swapchain,
@@ -262,4 +266,34 @@ test('synthetic capture is cancellable, preserves its provenance, and can be dec
   assert.equal(refused.status, 400);
   assert.match(refused.body.error, /cannot be used as measured/);
   assert.equal((await app.request('remove-capture', { id: second.id })).status, 200);
+});
+
+test('studio separates host observations, application selection, synthetic preview, and session reports', async (t) => {
+  const app = await fixture(t, {
+    listTargets: target => [{ pid: 42, executable: 'Fixture.exe', evidence: target === 'application' ? 'windows-process' : 'minecraft-main', selection: 'a'.repeat(64) }],
+    systemProfile: async () => ({ source: 'fixture', os: { platform: 'test' }, cpu: { model: 'Fixture CPU' }, memoryBytes: 128, video: null }),
+    capture: () => assert.fail('This test does not start PresentMon'),
+  });
+  const processes = await app.request('processes', { target: 'application' });
+  assert.equal(processes.status, 200);
+  assert.equal(processes.body[0].evidence, 'windows-process');
+  const profile = await app.request('profile', {});
+  assert.equal(profile.body.cpu.model, 'Fixture CPU');
+  assert.equal((await app.request('monitor')).body.preview, null);
+  assert.equal((await app.request('preview', { start: true })).status, 200);
+  const state = (await app.request('monitor')).body;
+  assert.equal(state.preview.dataKind, 'synthetic');
+  assert.match(state.frameSource, /after a completed/);
+  assert.ok(state.telemetry.history.length <= 120);
+  assert.equal((await app.request('preview', { start: false })).status, 200);
+  const record = await app.request('sample-session', {});
+  assert.equal(record.status, 200, JSON.stringify(record.body));
+  assert.equal(record.body.series.comparisons.length, 2);
+  assert.equal(record.body.series.observations, null);
+  const saved = (await app.request('state')).body.reports[0];
+  assert.equal(saved.session, 'Synthetic renderer study');
+  const exportResult = await app.request('export?id=' + saved.id + '&format=html');
+  assert.equal(exportResult.status, 200);
+  assert.match(exportResult.body, /Synthetic inputs/);
+  assert.doesNotMatch(exportResult.body, /Fixture CPU/);
 });

@@ -14,8 +14,10 @@
       <div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span><span>Rezeal <b>Performance</b></span></div>
       <nav class="tabs" role="tablist" aria-label="Workspace">
         <button type="button" role="tab" id="tab-overview" aria-controls="overview" aria-selected="true">Overview</button>
+        <button type="button" role="tab" id="tab-live" aria-controls="live" aria-selected="false" tabindex="-1">Live Monitor</button>
         <button type="button" role="tab" id="tab-benchmark" aria-controls="benchmark" aria-selected="false" tabindex="-1">Benchmark</button>
         <button type="button" role="tab" id="tab-compare" aria-controls="compare" aria-selected="false" tabindex="-1">Compare</button>
+        <button type="button" role="tab" id="tab-sessions" aria-controls="sessions" aria-selected="false" tabindex="-1">Sessions</button>
         <button type="button" role="tab" id="tab-reports" aria-controls="reports" aria-selected="false" tabindex="-1">Reports</button>
         <button type="button" role="tab" id="tab-settings" aria-controls="settings" aria-selected="false" tabindex="-1">Settings</button>
       </nav>
@@ -27,9 +29,9 @@
     <section id="overview" role="tabpanel" aria-labelledby="tab-overview">
       <div class="hero">
         <div class="hero-copy">
-          <span class="label">Minecraft Java benchmarks</span>
-          <h1>Compare how<br>your game runs.</h1>
-          <p>Record a run, match your test conditions, and see what changed between builds.</p>
+          <span class="label">Performance laboratory</span>
+          <h1>Measure a run.<br>Explain the change.</h1>
+          <p>Compare games and graphics applications under matched conditions, from frame pacing to repeatable regressions.</p>
           <div class="actions"><button class="primary" type="button" id="sample">Open synthetic example</button><button type="button" data-page="benchmark">New benchmark</button></div>
         </div>
         <div class="hero-visual" aria-hidden="true"><div class="terrain"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
@@ -43,13 +45,41 @@
         </article>
       </div>
     </section>
+    <section id="live" role="tabpanel" aria-labelledby="tab-live" hidden>
+      <div class="page-title"><h1>Live Monitor</h1><p>Host telemetry updates once a second. Real frame metrics are available after capture.</p></div>
+      <div class="split">
+        <article class="panel">
+          <h2>Host telemetry</h2>
+          <div class="metric-strip" id="host-metrics"></div>
+          <canvas id="host-chart" class="lab-chart" width="640" height="150" aria-label="Host CPU utilization trend" role="img"></canvas>
+          <p id="host-scope" class="muted"></p>
+        </article>
+        <article class="panel">
+          <h2>Synthetic frame preview</h2>
+          <div class="actions"><button type="button" id="start-preview">Start 30-second preview</button><button type="button" id="stop-preview" class="quiet">Clear preview</button></div>
+          <p class="muted" id="preview-state">Demonstration frames run independently of the collector.</p>
+          <div id="preview-metrics" class="metric-strip"></div>
+          <canvas id="preview-chart" class="lab-chart" width="640" height="150" aria-label="Synthetic frametime trend" role="img"></canvas>
+        </article>
+      </div>
+      <article class="panel section-gap">
+        <h2>Completed capture</h2>
+        <div class="fields">
+          <label>Capture<select id="monitor-capture"><option value="">Choose a saved capture</option></select></label>
+          <label>Observed stream<select id="monitor-stream"><option value="">Choose a stream</option></select></label>
+        </div>
+        <button type="button" id="monitor-review">Analyze frames</button>
+        <p id="monitor-source" class="muted"></p><div id="monitor-frames" class="metric-strip"></div>
+      </article>
+    </section>
     <section id="benchmark" role="tabpanel" aria-labelledby="tab-benchmark" hidden>
-      <div class="page-title"><h1>Benchmark</h1><p>Record an existing Minecraft Java process, then declare the setup you used.</p></div>
+      <div class="page-title"><h1>Benchmark</h1><p>Record an existing Windows process with PresentMon, then declare the setup you used.</p></div>
       <div class="split">
         <article class="panel">
           <h2>Record a run</h2>
           <form id="capture-form">
-            <label>Minecraft process<select id="pid" required><option value="">Choose a running process</option></select></label>
+            <label>Target type<select id="target"><option value="minecraft">Minecraft Java</option><option value="application">Game or graphics application</option></select></label>
+            <label>Running process<select id="pid" required><option value="">Choose a running process</option></select></label>
             <button id="refresh-processes" type="button">Find Minecraft processes</button>
             <div class="fields">
               <label>Warm-up delay (s)<input id="warmup" type="number" min="0" max="600" required value="60"></label>
@@ -64,8 +94,8 @@
         <article class="panel">
           <h2>Test protocol</h2>
           <ol class="steps">
-            <li>Use the same Minecraft and Java versions, hardware, world, resolution, and graphics settings.</li>
-            <li>Warm up each run for at least 60 seconds after the world loads. Follow the same camera route.</li>
+            <li>Match hardware, workload, resolution and graphics settings. For Minecraft, also match the game and Java versions.</li>
+            <li>Warm up for at least 60 seconds. Repeat the same scene, route or rendering task.</li>
             <li>Collect at least three matched pairs. Alternate which build runs first.</li>
             <li>Choose the gameplay stream. Record the conditions you actually used before comparing.</li>
           </ol>
@@ -81,19 +111,21 @@
           <p class="muted">Keep shared references identical across matched runs. References are hashed locally. Use non-identifying text or a 64-character SHA-256 value.</p>
           <div class="fields">
             <label>Participant or build label<input name="participant" maxlength="48" required placeholder="Example: Fabric build A"></label>
-            <label>Minecraft version<input name="minecraft" maxlength="48" required value="1.21.1"></label>
-            <label>Java major version<input name="javaMajor" type="number" min="1" max="999" required value="21"></label>
+            <label data-workload="minecraft">Minecraft version<input name="minecraft" maxlength="48" required value="1.21.1"></label>
+            <label data-workload="minecraft">Java major version<input name="javaMajor" type="number" min="1" max="999" required value="21"></label>
+            <label data-workload="application" hidden>Application label<input name="application" maxlength="48" disabled required></label>
+            <label data-workload="application" hidden>Scenario reference<input name="scenario" maxlength="512" disabled required></label>
             <label>Actual warm-up (s)<input name="warmupSeconds" type="number" min="60" max="3600" required value="60"></label>
             <label>Width<input name="width" type="number" min="320" max="16384" required value="1280"></label>
             <label>Height<input name="height" type="number" min="320" max="16384" required value="720"></label>
-            <label>Render distance<input name="renderDistance" type="number" min="2" max="64" required value="12"></label>
-            <label>Simulation distance<input name="simulationDistance" type="number" min="2" max="64" required value="8"></label>
+            <label data-workload="minecraft">Render distance<input name="renderDistance" type="number" min="2" max="64" required value="12"></label>
+            <label data-workload="minecraft">Simulation distance<input name="simulationDistance" type="number" min="2" max="64" required value="8"></label>
             <label>FPS cap (0 is uncapped)<input name="fpsCap" type="number" min="0" max="2000" required value="0"></label>
             <label>VSync<select name="vsync"><option value="off">Off</option><option value="on">On</option></select></label>
             <label>Hardware reference<input name="hardware" maxlength="512" required></label>
-            <label>World reference<input name="world" maxlength="512" required></label>
+            <label data-workload="minecraft">World reference<input name="world" maxlength="512" required></label>
             <label>Graphics settings reference<input name="graphics" maxlength="512" required></label>
-            <label>Camera route reference<input name="route" maxlength="512" required></label>
+            <label>Reproduction route reference<input name="route" maxlength="512" required></label>
             <label>Build inventory reference<input name="build" maxlength="512" required></label>
           </div>
           <button type="submit" class="primary">Save run conditions</button>
@@ -122,8 +154,32 @@
         <div class="panel compare-footer">
           <label>Data origin<select id="data-kind" required><option value="">Choose the origin</option><option value="measured">Measured game runs</option><option value="synthetic">Synthetic example or test inputs</option></select></label>
           <button class="primary" type="submit">Compare matched runs</button>
+          <button type="button" id="stage-group">Queue candidate for a session</button>
         </div>
       </form>
+    </section>
+    <section id="sessions" role="tabpanel" aria-labelledby="tab-sessions" hidden>
+      <div class="page-title"><h1>Sessions</h1><p>Evaluate several candidate groups against one baseline with a shared regression policy.</p></div>
+      <div class="split">
+        <article class="panel">
+          <h2>Session plan</h2>
+          <p id="session-plan" class="muted">Queue candidate runs from Compare to start a session.</p>
+          <ul class="run-list" id="session-groups"></ul>
+          <form id="session-form">
+            <label>Session label<input id="session-name" maxlength="48" required placeholder="Example: Renderer update"></label>
+            <div class="fields">
+              <label>Max median FPS loss (%)<input id="gate-fps" type="number" min="0" max="100" step="0.1" value="3" required></label>
+              <label>Max p99 increase (%)<input id="gate-p99" type="number" min="0" max="500" step="0.1" value="5" required></label>
+            </div>
+            <label class="check"><input type="checkbox" id="session-profile"> Include the host profile loaded in Settings</label>
+            <label class="check"><input type="checkbox" id="session-telemetry"> Include a host telemetry snapshot outside the capture</label>
+            <label class="check" id="synthetic-gate-option" hidden><input type="checkbox" id="synthetic-gate"> Test the gate with synthetic inputs</label>
+            <button type="submit" class="primary">Evaluate and save session</button>
+          </form>
+          <div class="actions section-gap"><button type="button" id="sample-session">Open synthetic session</button></div>
+        </article>
+        <article class="panel"><h2>Session history</h2><div id="session-history"></div></article>
+      </div>
     </section>
     <section id="reports" role="tabpanel" aria-labelledby="tab-reports" hidden>
       <div class="page-title"><h1>Reports</h1><p>Review frame pacing, paired changes, and coverage before drawing conclusions.</p></div>
@@ -140,6 +196,12 @@
           <div class="actions"><button class="primary" type="submit">Save settings</button><button id="check-collector" type="button">Check saved collector</button></div>
         </form>
         <p id="collector-status" class="muted" role="status"></p>
+      </article>
+      <article class="panel settings-panel section-gap">
+        <h2>Local system profile</h2>
+        <p class="muted">Read-only system details. Reports can include them only when you choose to share them.</p>
+        <button type="button" id="load-profile">Detect system profile</button>
+        <dl id="profile-data" class="profile-data"></dl>
       </article>
     </section>
   </main>

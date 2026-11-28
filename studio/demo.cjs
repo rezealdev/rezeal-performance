@@ -10,7 +10,7 @@ function sampleCsv(pid, tail) {
   return Buffer.from(rows.join('\n'));
 }
 
-function syntheticPairs() {
+function syntheticPairs(tails = [[25, 22], [36, 24], [31, 27]], candidateLabel = 'Mod build (after)') {
   const conditions = {
     minecraft: '1.20.1', javaMajor: 17, resolution: [1280, 720],
     renderDistance: 12, simulationDistance: 8, fpsCap: 0, vsync: false, warmupSeconds: 60,
@@ -20,14 +20,14 @@ function syntheticPairs() {
   function sample(side, index, tail) {
     const pid = 4200 + side * 100 + index;
     return importPresentMon(sampleCsv(pid, tail), {
-      processId: pid, swapchain: '0xAB', collectorVersion: '2.4.0',
+      processId: pid, swapchain: '0xAB', collectorVersion: '2.4.0', dataKind: 'synthetic',
       runConditions: {
-        ...conditions, participant: side ? 'Mod build (after)' : 'Mod build (before)',
+        ...conditions, participant: side ? candidateLabel : 'Mod build (before)',
         buildSha256: (side ? 'f' : 'd').repeat(64),
       },
     });
   }
-  return [[25, 22], [36, 24], [31, 27]].map(([a, b], index) => ({
+  return tails.map(([a, b], index) => ({
     baseline: sample(0, index, a), candidate: sample(1, index, b),
   }));
 }

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0
+
+- Select an existing Windows graphics application by process identity or use the Minecraft Java filter. Legacy Minecraft run and series files remain readable.
+- Inspect bounded host and Studio telemetry, local hardware information, completed frame metrics and a clearly labeled synthetic preview.
+- Evaluate several matched candidate groups with explicit quality decisions and regression policies. Export schema 2 laboratory reports with content checksums.
+
 ## 0.4.1
 
 - Send exact HTTP response lengths and close incomplete loopback requests when Studio shuts down. Verify the full page with both fetch and native HTTP and record safe response diagnostics on failure.

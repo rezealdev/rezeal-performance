@@ -16,6 +16,11 @@ let timer;
 let recordingId;
 let charts = [];
 let currentPage = 'overview';
+let targetSelections = new Map();
+let monitorTimer;
+let monitorPending = false;
+let monitorCaptureInfo;
+let sessionPlan;
 const captureAllowed = () => cache?.platform === 'win32';
 
 function element(tag, text, css) {
@@ -73,6 +78,8 @@ function page(name, focus = false) {
     if (active && focus) tab.focus();
   }
   if (name === 'reports') drawCharts();
+  clearTimeout(monitorTimer);
+  if (name === 'live') refreshMonitor();
 }
 for (const tab of tabs) {
   tab.addEventListener('click', () => page(tab.getAttribute('aria-controls')));
@@ -96,7 +103,7 @@ function labelRow(title, detail, actions) {
   row.append(description, actions);
   return row;
 }
-function reportTitle(report) { return report.baseline + ' → ' + report.candidate; }
+function reportTitle(report) { return report.session ?? (report.baseline + ' → ' + report.candidate); }
 function captureTitle(capture) {
   return capture.run?.participant ?? (capture.valid ? 'PresentMon capture' : 'Incomplete capture');
 }
@@ -117,13 +124,23 @@ async function refresh(prefs = false) {
   const reports = $('recent-reports');
   reports.replaceChildren();
   for (const report of cache.reports.slice(0, 4)) {
-    reports.append(labelRow(reportTitle(report), report.dataKind + ' · ' + report.pairs + ' pairs · ' + time(report.createdAt),
+    reports.append(labelRow(reportTitle(report), report.dataKind + ' · ' + (report.session ? report.groups + ' groups' : report.pairs + ' pairs') + ' · ' + time(report.createdAt),
       button('View', () => openReport(report.id))));
   }
   if (!reports.children.length) reports.append(element('p', 'No comparisons yet. Open the synthetic example to try the report.', 'empty'));
   fillSelect($('report-select'), 'Choose a report', cache.reports.map((record) => [
     reportTitle(record) + ' · ' + record.dataKind + ' · ' + time(record.createdAt), record.id,
   ]));
+  fillSelect($('monitor-capture'), 'Choose a saved capture', cache.captures.filter(capture => capture.valid).map(capture => [
+    captureTitle(capture) + ' · ' + capture.dataKind + ' · ' + time(capture.createdAt), capture.id,
+  ]));
+  const history = $('session-history');
+  history.replaceChildren();
+  for (const report of cache.reports.filter(record => record.session)) {
+    history.append(labelRow(report.session, report.dataKind + ' · ' + report.groups + ' groups · ' + time(report.createdAt),
+      button('View', () => openReport(report.id))));
+  }
+  if (!history.children.length) history.append(element('p', 'Saved sessions will appear here.', 'empty'));
 
   const captures = $('recent-captures');
   const bench = $('bench-captures');
@@ -163,12 +180,20 @@ $('sample').onclick = () => perform(async () => {
 }, $('sample'));
 
 $('refresh-processes').onclick = () => perform(async () => {
-  const result = await request(route('processes'), {});
+  const target = $('target').value;
+  const result = await request(route('processes'), { target });
+  if (target !== $('target').value) return;
+  targetSelections = new Map(result.map(item => [String(item.pid), item.selection]));
   fillSelect($('pid'), 'Choose a running process', result.map(({ pid, executable, evidence }) => [
     executable + ' · PID ' + pid + ' · ' + evidence, String(pid),
   ]));
-  show('notice', result.length ? 'Choose the Minecraft process you want to measure.' : 'No recognizable Minecraft Java process is running.');
+  show('notice', result.length ? 'Choose the process you want to measure.' : 'No suitable process was found.');
 }, $('refresh-processes'));
+$('target').onchange = () => {
+  targetSelections.clear();
+  fillSelect($('pid'), 'Choose a running process', []);
+  $('refresh-processes').textContent = $('target').value === 'minecraft' ? 'Find Minecraft processes' : 'Find running applications';
+};
 
 function updateJob(job) {
   $('job-panel').hidden = !job;
@@ -213,6 +238,7 @@ async function record(synthetic) {
   try {
     job = await request(route(synthetic ? 'simulate' : 'capture'), synthetic ? {} : {
       pid: $('pid').value, warmup: $('warmup').value, duration: $('duration').value, confirm: $('confirm-capture').checked,
+      target: $('target').value, selection: targetSelections.get($('pid').value),
     });
   } catch (error) {
     $('record').disabled = !captureAllowed();
@@ -235,9 +261,14 @@ $('cancel-capture').onclick = () => perform(async () => updateJob(await request(
 async function openCapture(id) {
   const info = await request(forId('capture-info', id));
   selectedCapture = id;
+  const type = info.observed.processEvidence === 'windows-process' ? 'application' : 'minecraft';
+  for (const label of document.querySelectorAll('[data-workload]')) {
+    label.hidden = label.dataset.workload !== type;
+    label.querySelector('input').disabled = label.hidden;
+  }
   $('observations').textContent = (info.dataKind === 'synthetic' ? 'Synthetic fixture: PresentMon ' : 'Observed: PresentMon ') + info.observed.collectorVersion
     + ', PID ' + info.observed.processId + '. Collector request: ' + info.requested.durationSeconds
-    + ' s recording after ' + info.requested.delaySeconds + ' s delay. Declare the game settings you used below.';
+    + ' s recording after ' + info.requested.delaySeconds + ' s delay. Declare the setup you used below.';
   fillSelect($('stream'), 'Choose a gameplay swap chain', info.streams.map((stream) => [
     stream.swapchain + ' · ' + stream.samples + ' intervals · ' + number(stream.measuredMs / 1000) + ' s', stream.swapchain,
   ]));
@@ -320,11 +351,193 @@ $('compare-form').onsubmit = (event) => {
   }, event.submitter);
 };
 
+function renderSessionPlan() {
+  const list = $('session-groups');
+  list.replaceChildren();
+  $('session-plan').textContent = sessionPlan
+    ? sessionPlan.baseline.length + ' baseline runs in pair order · ' + sessionPlan.dataKind
+    : 'Queue candidate runs from Compare to start a session.';
+  const synthetic = sessionPlan?.dataKind === 'synthetic';
+  $('synthetic-gate-option').hidden = !synthetic;
+  $('session-profile').disabled = synthetic;
+  $('session-telemetry').disabled = synthetic;
+  if (!synthetic) $('synthetic-gate').checked = false;
+  for (const [index, group] of (sessionPlan?.candidates ?? []).entries()) {
+    const row = element('li');
+    row.append(element('span', group.name + ' · ' + group.runs.length + ' runs'),
+      button('Remove', () => {
+        sessionPlan.candidates.splice(index, 1);
+        if (!sessionPlan.candidates.length) sessionPlan = undefined;
+        renderSessionPlan();
+      }, 'quiet'));
+    list.append(row);
+  }
+}
+
+$('stage-group').onclick = () => perform(() => {
+  if (!runs.baseline.length || runs.baseline.length !== runs.candidate.length || runs.baseline.length > 30) {
+    throw Error('Queue 1–30 ordered baseline runs and the same number of candidate runs.');
+  }
+  const dataKind = $('data-kind').value;
+  if (!dataKind) throw Error('Choose the data origin first.');
+  const baseline = runs.baseline.map(({ input }) => input);
+  if (sessionPlan && (sessionPlan.dataKind !== dataKind
+      || JSON.stringify(sessionPlan.baseline) !== JSON.stringify(baseline))) {
+    throw Error('Remove the queued groups before changing the baseline or data origin.');
+  }
+  sessionPlan ??= { baseline, dataKind, candidates: [] };
+  if (sessionPlan.candidates.length >= 5) throw Error('A session supports up to five candidate groups.');
+  const group = runs.candidate;
+  const label = group[0].input.run?.conditions?.participant
+    ?? cache.captures.find(capture => capture.id === group[0].input.id)?.run?.participant ?? 'Candidate';
+  const suffix = Array.from({ length: 6 }, (_, index) => index + 1)
+    .find(number => !sessionPlan.candidates.some(item => item.name === label.slice(0, 44) + ' ' + number));
+  sessionPlan.candidates.push({ name: label.slice(0, 44) + ' ' + suffix, runs: group.map(({ input }) => input) });
+  runs.candidate = [];
+  showRuns('candidate');
+  renderSessionPlan();
+  show('notice', 'Candidate queued. Add another group or evaluate the plan in Sessions.');
+}, $('stage-group'));
+
+$('session-form').onsubmit = (event) => {
+  event.preventDefault();
+  perform(async () => {
+    if (!sessionPlan?.candidates.length) throw Error('Queue at least one candidate group from Compare.');
+    const record = await request(route('session'), {
+      ...sessionPlan, name: $('session-name').value.trim(),
+      policy: { minPairs: 3, allowSynthetic: sessionPlan.dataKind === 'synthetic' && $('synthetic-gate').checked, thresholds: {
+        averageFps: { maxRegressionPct: Number($('gate-fps').value) }, p99Ms: { maxRegressionPct: Number($('gate-p99').value) },
+      } },
+      includeProfile: $('session-profile').checked, includeTelemetry: $('session-telemetry').checked,
+    });
+    sessionPlan = undefined;
+    renderSessionPlan();
+    await refresh();
+    await openReport(record.id, record);
+  }, event.submitter);
+};
+$('sample-session').onclick = () => perform(async () => {
+  const record = await request(route('sample-session'), {});
+  await refresh();
+  await openReport(record.id, record);
+}, $('sample-session'));
+
 const metrics = {
   averageFps: 'Average FPS', low1Fps: '1% low FPS', low01Fps: '0.1% low FPS',
   p50Ms: 'p50 frametime (ms)', p95Ms: 'p95 frametime (ms)', p99Ms: 'p99 frametime (ms)',
   stuttersOver50MsPerMinute: 'Stutters over 50 ms / min', stuttersOver100MsPerMinute: 'Stutters over 100 ms / min',
 };
+
+const bytesInGiB = value => Number.isFinite(value) ? number(value / 1073741824) + ' GiB' : '—';
+function metricCards(container, entries) {
+  container.replaceChildren(...entries.map(([label, value]) => {
+    const card = element('div', undefined, 'metric-cell');
+    card.append(element('small', label), element('strong', value));
+    return card;
+  }));
+}
+function chartLine(canvas, values, maximum) {
+  const ctx = canvas.getContext('2d');
+  const { width, height } = canvas;
+  ctx.clearRect(0, 0, width, height);
+  ctx.strokeStyle = '#423350';
+  ctx.lineWidth = 1;
+  for (const row of [0.25, 0.5, 0.75]) {
+    ctx.beginPath(); ctx.moveTo(0, height * row); ctx.lineTo(width, height * row); ctx.stroke();
+  }
+  if (values.length < 2) return;
+  ctx.strokeStyle = '#80dfc0';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  let joined = false;
+  for (const [index, value] of values.entries()) {
+    if (!Number.isFinite(value)) { joined = false; continue; }
+    const x = index / (values.length - 1) * width;
+    const y = height - Math.min(1, value / maximum) * (height - 6) - 3;
+    if (joined) ctx.lineTo(x, y);
+    else ctx.moveTo(x, y);
+    joined = true;
+  }
+  ctx.stroke();
+}
+function frameCards(id, frames, extra = []) {
+  metricCards($(id), [...extra, ['Average FPS', number(frames.averageFps)], ['1% low', number(frames.low1Fps)],
+    ['0.1% low', number(frames.low01Fps)], ...['p50', 'p95', 'p99'].map(key => [key + ' ms', number(frames[key + 'Ms'])]),
+    ['Stutters >50 ms/min', number(frames.stuttersOver50Ms * 60000 / frames.measuredMs)],
+    ['Coverage', number(frames.measuredMs / 1000) + ' s'], ['Intervals', number(frames.samples)]]);
+}
+async function refreshMonitor() {
+  if (currentPage !== 'live' || document.hidden || monitorPending) return;
+  monitorPending = true;
+  try {
+    const { telemetry, preview, capture, frameSource } = await request(route('monitor'));
+    if (currentPage !== 'live') return;
+    const host = telemetry.latest;
+    metricCards($('host-metrics'), [
+      ['Host CPU %', number(host.hostCpuPct)], ['Host RAM used', bytesInGiB(host.hostRamBytes)],
+      ['Studio CPU % of one core', number(host.studioCpuPct)], ['Studio RSS', bytesInGiB(host.studioRssBytes)],
+    ]);
+    chartLine($('host-chart'), telemetry.history.map(value => value.hostCpuPct), 100);
+    $('host-scope').textContent = 'Node host and process counters · sampled at most once per second. Unavailable: ' + telemetry.unavailable.join(', ') + '.';
+    if (preview) {
+      $('preview-state').textContent = (preview.complete ? 'Synthetic preview complete' : 'Synthetic preview running')
+        + ' · ' + number(preview.elapsedSeconds) + ' s · ' + preview.samples + ' generated intervals. Metrics use a rolling window.';
+      frameCards('preview-metrics', preview.window, [['Instant FPS', number(preview.instantFps)], ['Latest ms', number(preview.frametimeMs)]]);
+      chartLine($('preview-chart'), preview.recent, Math.max(50, ...preview.recent));
+    } else {
+      $('preview-state').textContent = capture ? frameSource : 'Demonstration frames run independently of the collector.';
+      $('preview-metrics').replaceChildren();
+      chartLine($('preview-chart'), [], 50);
+    }
+  } catch (error) {
+    if (currentPage === 'live') show('error', error.message);
+  } finally {
+    monitorPending = false;
+    clearTimeout(monitorTimer);
+    if (currentPage === 'live' && !document.hidden) monitorTimer = setTimeout(refreshMonitor, 1000);
+  }
+}
+document.addEventListener('visibilitychange', () => {
+  clearTimeout(monitorTimer);
+  refreshMonitor();
+});
+for (const [id, start] of [['start-preview', true], ['stop-preview', false]]) {
+  $(id).onclick = () => perform(async () => {
+    await request(route('preview'), { start });
+    await refreshMonitor();
+  }, $(id));
+}
+$('monitor-capture').onchange = () => perform(async () => {
+  const id = $('monitor-capture').value;
+  monitorCaptureInfo = undefined;
+  $('monitor-frames').replaceChildren();
+  $('monitor-source').textContent = '';
+  fillSelect($('monitor-stream'), 'Choose a stream', []);
+  if (!id) return;
+  const info = await request(forId('capture-info', id));
+  if ($('monitor-capture').value !== id) return;
+  monitorCaptureInfo = id;
+  fillSelect($('monitor-stream'), 'Choose a stream', info.streams.map(stream => [
+    stream.swapchain + ' · ' + stream.samples + ' intervals', stream.swapchain,
+  ]));
+}, $('monitor-capture'));
+$('monitor-review').onclick = () => perform(async () => {
+  if (!monitorCaptureInfo || !$('monitor-stream').value) throw Error('Select a capture and its actual rendering stream.');
+  const result = await request(forId('frame-summary', monitorCaptureInfo) + '&stream=' + encodeURIComponent($('monitor-stream').value));
+  $('monitor-source').textContent = (result.dataKind === 'synthetic' ? 'Synthetic capture' : 'Completed measured capture') + ' · ' + result.source;
+  frameCards('monitor-frames', result.frames);
+}, $('monitor-review'));
+
+$('load-profile').onclick = () => perform(async () => {
+  const data = await request(route('profile'), {});
+  const rows = [['Source', data.source], ['OS', [data.os.platform, data.os.release, data.os.arch].filter(Boolean).join(' ')],
+    ['CPU', data.cpu.model ?? 'Unavailable'], ['Logical cores', data.cpu.logicalCores ?? 'Unavailable'], ['RAM', bytesInGiB(data.memoryBytes)]];
+  if (data.video) {
+    for (const video of data.video) rows.push(['GPU', video.model], ['Driver', video.driver ?? 'Unavailable'],
+      ['Reported display mode', video.width && video.height ? video.width + ' × ' + video.height + (video.refreshHz ? ' · ' + video.refreshHz + ' Hz' : '') : 'Unavailable']);
+  } else rows.push(['GPU and display mode', 'Unavailable']);
+  $('profile-data').replaceChildren(...rows.flatMap(([label, value]) => [element('dt', label), element('dd', value)]));
+}, $('load-profile'));
 function table(headers, rows) {
   const wrap = element('div', undefined, 'table-scroll');
   const table = element('table');
@@ -401,13 +614,49 @@ async function openReport(id, record) {
   const content = $('report-content');
   content.replaceChildren();
   charts = [];
+  if (report.type === 'rezeal-performance-laboratory') {
+    const summary = element('article', undefined, 'panel section-gap');
+    summary.append(element('h2', report.name),
+      element('p', (report.dataKind === 'synthetic' ? 'Synthetic session' : 'Measured inputs · operator declared')
+        + ' · ' + report.plan.baselineRuns + ' baseline runs · ' + report.plan.candidateGroups + ' candidate groups', 'muted'));
+    content.append(summary);
+    for (const group of report.comparisons) {
+      const panel = element('article', undefined, 'panel section-gap');
+      const head = element('div', undefined, 'report-head');
+      head.append(element('h2', group.label), element('strong', group.quality.status + ' · gate ' + group.gate.status, 'status'));
+      panel.append(head);
+      const reasons = element('ul');
+      for (const reason of group.quality.reasons) reasons.append(element('li', reason));
+      panel.append(reasons);
+      if (group.gate.reason) panel.append(element('p', group.gate.reason, 'muted'));
+      if (group.gate.metrics?.length) {
+        panel.append(table(['Gate metric', 'Allowed loss', 'Observed loss', 'Outcome'], group.gate.metrics.map(rule => [
+          metrics[rule.metric] ?? rule.metric, number(rule.limit) + (rule.unit === 'percent' ? '%' : ''),
+          Number.isFinite(rule.medianRegression) ? number(rule.medianRegression) + (rule.unit === 'percent' ? '%' : '') : '—',
+          rule.status,
+        ])));
+      }
+      if (group.series) {
+        const s = group.series;
+        panel.append(table(['Metric', 'Baseline median', 'Candidate median', 'Paired median %'],
+          Object.entries(metrics).map(([key, label]) => [label, number(s.summary[key]?.a.median),
+            number(s.summary[key]?.b.median), s.percentChanges?.[key] ? number(s.percentChanges[key].median) + '%' : '—'])));
+        const plots = element('div', undefined, 'split section-gap');
+        plots.append(chart('Average FPS by pair', s.pairs, 'averageFps'), chart('p99 frametime by pair', s.pairs, 'p99Ms'));
+        panel.append(plots);
+      }
+      content.append(panel);
+    }
+    page('reports', true);
+    return;
+  }
   const summary = element('article', undefined, 'panel section-gap');
   const head = element('div', undefined, 'report-head');
   head.append(element('h2', report.baselineLabel + ' → ' + report.candidateLabel),
     element('strong', report.dataKind === 'synthetic' ? 'Synthetic example' : 'Measured inputs · operator declared', 'status'));
   const condition = report.conditions;
-  summary.append(head, element('p', report.pairs.length + ' matched pairs · Minecraft ' + condition.minecraft
-    + ' · Java ' + condition.javaMajor + ' · ' + condition.resolution.join(' × '), 'muted'));
+  summary.append(head, element('p', report.pairs.length + ' matched pairs · ' + (condition.application
+    ?? ('Minecraft ' + condition.minecraft + ' · Java ' + condition.javaMajor)) + ' · ' + condition.resolution.join(' × '), 'muted'));
   const metricTable = table(['Metric', 'Baseline', 'Candidate', 'Paired median Δ', 'Paired Δ MAD', 'Paired median %'],
     Object.entries(metrics).map(([key, label]) => {
       const data = report.summary[key];

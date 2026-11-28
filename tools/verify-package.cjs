@@ -5,7 +5,7 @@ const { execFileSync } = require('node:child_process');
 const packageMetadata = require('../package.json');
 const expected = [
   'LICENSE', 'README.md', 'api.cjs', 'capture.cjs', 'gate.cjs', 'index.d.cts',
-  'package.json', 'reports.cjs', 'runs.cjs', 'series.cjs', 'wizard.cjs',
+  'laboratory.cjs', 'package.json', 'reports.cjs', 'runs.cjs', 'series.cjs', 'telemetry.cjs', 'wizard.cjs',
   'studio/app.js', 'studio/demo.cjs', 'studio/index.html', 'studio/server.cjs', 'studio/storage.cjs', 'studio/style.css',
 ];
 if (!process.env.npm_execpath) throw Error('Run with npm run verify-package');

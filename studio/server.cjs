@@ -8,10 +8,12 @@ const { randomBytes, timingSafeEqual, createHash } = require('node:crypto');
 const { spawn } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
 const { importPresentMon, compareSeries, renderReport } = require('../api.cjs');
-const { capture, detectConsole, listMinecraft, boundedInteger } = require('../capture.cjs');
-const { captureCoverage } = require('../runs.cjs');
+const { capture, detectConsole, listTargets, targetMode, boundedInteger } = require('../capture.cjs');
+const { captureCoverage, readFrames } = require('../runs.cjs');
 const { readCapture } = require('../wizard.cjs');
-const { syntheticSeries, sampleCsv } = require('./demo.cjs');
+const { createMonitor, systemProfile } = require('../telemetry.cjs');
+const { createSession, renderLabReport } = require('../laboratory.cjs');
+const { syntheticSeries, syntheticPairs, sampleCsv } = require('./demo.cjs');
 const { createStorage, invalid } = require('./storage.cjs');
 
 const MAX_BODY = 4 * 1024 * 1024;
@@ -97,17 +99,21 @@ function declaration(input) {
     return createHash('sha256').update(value).digest('hex');
   }
   if (typeof input.vsync !== 'boolean') throw invalid('Choose the VSync setting.');
-  return {
-    participant: input.participant, minecraft: input.minecraft,
-    javaMajor: integer(input.javaMajor, 1, 999, 'Java major version'),
+  const shared = {
+    participant: input.participant,
     resolution: [integer(input.width, 320, 16384, 'Width'), integer(input.height, 320, 16384, 'Height')],
-    renderDistance: integer(input.renderDistance, 2, 64, 'Render distance'),
-    simulationDistance: integer(input.simulationDistance, 2, 64, 'Simulation distance'),
     fpsCap: integer(input.fpsCap, 0, 2000, 'FPS cap'),
     warmupSeconds: integer(input.warmupSeconds, 60, 3600, 'Actual warm-up'),
-    vsync: input.vsync, hardwareSha256: fingerprint('hardware'), worldSha256: fingerprint('world'),
+    vsync: input.vsync, hardwareSha256: fingerprint('hardware'),
     settingsSha256: fingerprint('graphics'), buildSha256: fingerprint('build'), replaySha256: fingerprint('route'),
   };
+  if (Object.hasOwn(input, 'application')) {
+    return { ...shared, application: input.application, scenarioSha256: fingerprint('scenario') };
+  }
+  return { ...shared, minecraft: input.minecraft, javaMajor: integer(input.javaMajor, 1, 999, 'Java major version'),
+    worldSha256: fingerprint('world'),
+    renderDistance: integer(input.renderDistance, 2, 64, 'Render distance'),
+    simulationDistance: integer(input.simulationDistance, 2, 64, 'Simulation distance') };
 }
 
 function validatedSettings(input) {
@@ -146,13 +152,18 @@ async function startStudio(options = {}, dependencies = {}) {
   const token = randomBytes(32).toString('hex');
   const captureGame = dependencies.capture ?? capture;
   const detect = dependencies.detectConsole ?? detectConsole;
-  const processes = dependencies.listMinecraft ?? listMinecraft;
+  const processes = dependencies.listTargets ?? dependencies.listMinecraft ?? listTargets;
+  const monitor = dependencies.monitor ?? createMonitor();
+  const getProfile = dependencies.systemProfile ?? systemProfile;
   const assets = new Map([...STATIC].map(([route, [file, mime]]) =>
     [route, [fs.readFileSync(path.join(__dirname, file)), mime]]));
   let origin;
   let authority;
   let active = null;
   let last = null;
+  let profile = null;
+  let profileTask = null;
+  let profileAt = 0;
 
   function loadCapture(id) {
     const { bytes, metadata } = readCapture(storage.capturePath(id));
@@ -165,7 +176,8 @@ async function startStudio(options = {}, dependencies = {}) {
     const { id, directory } = storage.newCapture();
     const controller = new AbortController();
     const settings = validatedSettings(storage.settings());
-    const pid = synthetic ? (parseInt(id.slice(0, 8), 16) || 1) : integer(input.pid, 1, 4294967295, 'Minecraft process ID');
+    const target = synthetic ? 'minecraft' : targetMode(input.target);
+    const pid = synthetic ? (parseInt(id.slice(0, 8), 16) || 1) : integer(input.pid, 1, 4294967295, 'Target process ID');
     const warmup = synthetic ? 1 : integer(input.warmup, 0, 600, 'Warm-up');
     const duration = synthetic ? 2 : integer(input.duration, 1, 1800, 'Duration');
     const job = { id, phase: 'checking', elapsedSeconds: 0, warmup, duration, dataKind: synthetic ? 'synthetic' : 'measured' };
@@ -174,6 +186,7 @@ async function startStudio(options = {}, dependencies = {}) {
       try {
         await (synthetic ? simulateCapture : captureGame)({
           pid, warmup, duration, out: directory, presentmon: settings.collector || undefined,
+          target, selection: input.selection,
           signal: controller.signal, onProgress: (update) => {
             if (!controller.signal.aborted) Object.assign(job, update);
           },
@@ -195,27 +208,44 @@ async function startStudio(options = {}, dependencies = {}) {
     return active.job;
   }
 
+  function runInput(item, dataKind) {
+    if (!item || typeof item !== 'object') throw invalid('Invalid comparison input.');
+    const fields = Object.keys(item);
+    if (fields.length !== 1) throw invalid('Choose one local capture or one run JSON.');
+    if (fields[0] === 'id') {
+      if (storage.captureKind(item.id) !== dataKind) throw invalid('Local capture provenance differs. Synthetic captures cannot be used as measured inputs.');
+      return storage.readRun(item.id);
+    }
+    if (fields[0] === 'run') return item.run;
+    throw invalid('Invalid comparison source.');
+  }
+
   function compare(input) {
     if (!Array.isArray(input.baseline) || !Array.isArray(input.candidate)
         || input.baseline.length < 1 || input.baseline.length > 100
         || input.baseline.length !== input.candidate.length) {
       throw invalid('Add the same number of baseline and candidate runs, in matched order.');
     }
-    function run(item) {
-      if (!item || typeof item !== 'object') throw invalid('Invalid comparison input.');
-      const fields = Object.keys(item);
-      if (fields.length !== 1) throw invalid('Choose one local capture or one run JSON.');
-      if (fields[0] === 'id') {
-        if (storage.captureKind(item.id) === 'synthetic' && input.dataKind === 'measured') {
-          throw invalid('Synthetic captures cannot be used as measured inputs.');
-        }
-        return storage.readRun(item.id);
-      }
-      if (fields[0] === 'run') return item.run;
-      throw invalid('Invalid comparison source.');
-    }
-    const pairs = input.baseline.map((baseline, index) => ({ baseline: run(baseline), candidate: run(input.candidate[index]) }));
+    const pairs = input.baseline.map((baseline, index) => ({
+      baseline: runInput(baseline, input.dataKind), candidate: runInput(input.candidate[index], input.dataKind),
+    }));
     return storage.saveReport(compareSeries(pairs, { dataKind: input.dataKind }));
+  }
+
+  function saveSession(input) {
+    const group = values => {
+      if (!Array.isArray(values) || values.length > 30) throw invalid('Each session group supports up to 30 runs.');
+      return values.map(item => runInput(item, input.dataKind));
+    };
+    if (!Array.isArray(input.candidates) || input.candidates.length > 5) throw invalid('A session supports up to five candidate groups.');
+    const { name, dataKind, policy } = input;
+    const report = createSession({ name, dataKind, policy, baseline: group(input.baseline),
+      candidates: input.candidates.map(candidate => ({ name: candidate?.name, runs: group(candidate?.runs) })),
+    }, dataKind === 'measured' ? {
+      profile: input.includeProfile === true ? profile : null,
+      telemetry: input.includeTelemetry === true ? { ...monitor.snapshot().latest, source: 'Node os and process', scope: 'Host and Studio process' } : null,
+    } : {});
+    return storage.saveReport(report);
   }
 
   const server = http.createServer({
@@ -248,10 +278,18 @@ async function startStudio(options = {}, dependencies = {}) {
       } else if (route === 'GET /api/job') {
         const latest = active?.job ?? last;
         send(res, 200, { job: latest?.id === id ? latest : null });
+      } else if (route === 'GET /api/monitor') {
+        send(res, 200, { telemetry: monitor.snapshot(), preview: monitor.syntheticPreview(), capture: active?.job ?? null,
+          frameSource: 'Real frame metrics are available after a completed PresentMon capture.' });
       } else if (route === 'GET /api/capture-info') {
         if (active?.job.id === id) throw invalid('Wait for capture to finish.', 409);
         const data = loadCapture(id);
         send(res, 200, { dataKind: data.metadata.dataKind, observed: data.metadata.observed, requested: data.metadata.requested, streams: data.streams });
+      } else if (route === 'GET /api/frame-summary') {
+        if (active) throw invalid('Wait for the current capture to finish before analyzing a capture.', 409);
+        const { bytes, metadata } = readCapture(storage.capturePath(id));
+        const { frames } = readFrames(bytes, { processId: metadata.observed.processId, swapchain: url.searchParams.get('stream') });
+        send(res, 200, { dataKind: metadata.dataKind, frames, source: 'PresentMon CSV ' + metadata.observed.collectorVersion });
       } else if (route === 'GET /api/report') {
         send(res, 200, storage.readReport(id));
       } else if (route === 'GET /api/export') {
@@ -259,7 +297,9 @@ async function startStudio(options = {}, dependencies = {}) {
         const type = { json: ['json', 'application/octet-stream'], markdown: ['md', 'text/markdown'], html: ['html', 'text/html'] };
         if (!Object.hasOwn(type, format)) throw invalid('Choose JSON, Markdown, or HTML.');
         const [extension, mime] = type[format];
-        send(res, 200, renderReport(storage.readReport(id).series, format), mime, {
+        const { series } = storage.readReport(id);
+        const render = series.type === 'rezeal-performance-laboratory' ? renderLabReport : renderReport;
+        send(res, 200, render(series, format), mime, {
           'Content-Disposition': 'attachment; filename="rezeal-benchmark.' + extension + '"',
         });
       } else if (req.method === 'POST' && url.pathname.startsWith('/api/')) {
@@ -275,7 +315,21 @@ async function startStudio(options = {}, dependencies = {}) {
           }
           case 'POST /api/processes':
             if (active) throw invalid('Wait for capture to finish before refreshing processes.', 409);
-            result = processes();
+            result = processes(targetMode(input.target));
+            break;
+          case 'POST /api/profile':
+            if (active) throw invalid('Wait for capture to finish before querying hardware.', 409);
+            if (!profile || Date.now() - profileAt > 30000) {
+              profileTask ??= getProfile().then(value => { profile = value; profileAt = Date.now(); }).finally(() => { profileTask = null; });
+              await profileTask;
+            }
+            result = profile;
+            break;
+          case 'POST /api/preview':
+            if (input.start === true) monitor.startPreview();
+            else if (input.start === false) monitor.stopPreview();
+            else throw invalid('Choose whether to start or stop the synthetic preview.');
+            result = {};
             break;
           case 'POST /api/capture': result = beginCapture(input); break;
           case 'POST /api/simulate': result = beginCapture(input, true); break;
@@ -284,16 +338,34 @@ async function startStudio(options = {}, dependencies = {}) {
             if (active?.job.id === input.id) throw invalid('Wait for capture to finish.', 409);
             const { bytes, metadata, streams } = loadCapture(input.id);
             if (!streams.some((stream) => stream.swapchain === input.swapchain)) throw invalid('Select a valid observed gameplay stream.');
+            const conditions = declaration(input.conditions);
+            if (Boolean(conditions.application) !== (metadata.observed.processEvidence === 'windows-process')) {
+              throw invalid('Use the workload conditions matching the selected capture target type.');
+            }
             const run = importPresentMon(bytes, {
               processId: metadata.observed.processId, collectorVersion: metadata.observed.collectorVersion,
-              swapchain: input.swapchain, runConditions: declaration(input.conditions),
+              swapchain: input.swapchain, runConditions: conditions, dataKind: metadata.dataKind,
             });
             storage.writeRun(input.id, run);
             result = { ready: run.comparisonReady };
             break;
           }
           case 'POST /api/synthetic': result = storage.saveReport(syntheticSeries()); break;
+          case 'POST /api/sample-session': {
+            const first = syntheticPairs([[30, 22], [31, 23], [32, 24]]);
+            const second = syntheticPairs([[30, 54], [31, 58], [32, 56]], 'Experimental build');
+            result = storage.saveReport(createSession({ name: 'Synthetic renderer study', dataKind: 'synthetic',
+              baseline: first.map(pair => pair.baseline),
+              candidates: [
+                { name: 'Candidate A', runs: first.map(pair => pair.candidate) },
+                { name: 'Candidate B', runs: second.map(pair => pair.candidate) },
+              ],
+              policy: { allowSynthetic: true, thresholds: { averageFps: { maxRegressionPct: 3 }, p99Ms: { maxRegressionPct: 5 } } },
+            }));
+            break;
+          }
           case 'POST /api/compare': result = compare(input); break;
+          case 'POST /api/session': result = saveSession(input); break;
           case 'POST /api/remove-report': storage.removeReport(input.id); result = {}; break;
           case 'POST /api/remove-capture':
             if (active?.job.id === input.id) throw invalid('Wait for capture to finish.', 409);

@@ -10,7 +10,7 @@ const { compareSeries } = require('./series.cjs');
 
 const DIGEST = /^[a-f0-9]{64}$/;
 const VERSION = /^\d{1,6}\.\d{1,6}(?:\.\d{1,6})?$/;
-const PROCESS_MARKERS = ['minecraft-main', 'fabric-knot-client', 'forge-client-target', 'java-game-arguments'];
+const PROCESS_MARKERS = ['minecraft-main', 'fabric-knot-client', 'forge-client-target', 'java-game-arguments', 'windows-process'];
 
 function readCapture(input) {
   const file = resolve(input);
@@ -106,7 +106,7 @@ async function guidedBenchmark({ out, ask, say = () => {} }) {
       const swapchain = (await answer('Confirm gameplay swap chain', undefined,
         (value) => streams.some((stream) => stream.swapchain === value.toLowerCase()))).toLowerCase();
 
-      pair[side] = importPresentMon(bytes, { processId, swapchain, collectorVersion, runConditions: groups[side] });
+      pair[side] = importPresentMon(bytes, { processId, swapchain, collectorVersion, runConditions: groups[side], dataKind: kind });
       filenames[side] = side + '-' + index + '.json';
       evidence.push({
         pair: index, side, runFile: filenames[side],

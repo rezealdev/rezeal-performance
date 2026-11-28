@@ -6,7 +6,7 @@ const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
 const { EventEmitter } = require('node:events');
-const { capture, inspectConsole, captureArguments, isConsole, runCollector } = require('./capture.cjs');
+const { capture, inspectConsole, captureArguments, isConsole, runCollector, selectionFor } = require('./capture.cjs');
 const { presentMonStreams, cli } = require('./runs.cjs');
 
 const consolePath = path.resolve('PresentMon-2.4.0.exe');
@@ -113,4 +113,42 @@ test('aborting the collector stops only its named trace and reports the cancella
   await assert.rejects(pending, /cancelled/);
   assert.deepEqual(stopped, ['rezeal-local-test']);
   assert.equal(progress[0].phase, 'warmup');
+});
+
+test('application capture refuses stale selections and never publishes a reused PID', async (t) => {
+  const root = fs.mkdtempSync(path.join(tmpdir(), 'rezeal-application-test-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const target = { pid: 42, identity: 'first', evidence: 'windows-process' };
+  const selection = selectionFor(target);
+  const input = { pid: 42, target: 'application', selection, warmup: 0, duration: 30 };
+  const detect = () => ({ executable: consolePath, version: '2.4.0' });
+  await assert.rejects(capture({ ...input, out: path.join(root, 'stale') }, {
+    detect, processes: () => [{ ...target, identity: 'different' }], run: () => assert.fail('Must not start a stale target'),
+  }), /changed since selection/);
+  let queries = 0;
+  const out = path.join(root, 'reused');
+  await assert.rejects(capture({ ...input, out }, { detect,
+    processes: mode => {
+      assert.equal(mode, 'application');
+      return [{ ...target, identity: ++queries === 1 ? 'first' : 'different' }];
+    },
+    run: async (_, argv) => fs.writeFileSync(argv.at(-1), csv),
+  }), /PID was reused/);
+  assert.equal(fs.existsSync(path.join(out, 'capture.json')), false);
+});
+
+test('an oversized collector file stops the isolated capture without publishing it', async (t) => {
+  const root = fs.mkdtempSync(path.join(tmpdir(), 'rezeal-file-limit-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const outputFile = path.join(root, 'capture.csv');
+  const child = new EventEmitter();
+  child.stderr = new EventEmitter();
+  child.kill = () => queueMicrotask(() => child.emit('close', 1));
+  const stopped = [];
+  const pending = runCollector(consolePath, args, 2000, { outputFile, warmup: 0, duration: 1 },
+    { spawn: () => child, stopTrace: (_, session) => { stopped.push(session); return true; } });
+  fs.writeFileSync(outputFile, '');
+  fs.truncateSync(outputFile, 32 * 1024 * 1024 + 1);
+  await assert.rejects(pending, /capture limit/);
+  assert.deepEqual(stopped, ['rezeal-local-test']);
 });

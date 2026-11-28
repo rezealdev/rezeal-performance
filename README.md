@@ -1,10 +1,12 @@
 # Rezeal Performance
 
-Compare frame pacing before and after a Minecraft Java mod, modpack, or client change. Rezeal Performance checks whether Intel PresentMon captures used matching conditions, then summarizes paired FPS, frametime, and stutter results. Share the report as JSON, Markdown, or standalone HTML without uploading captures.
+Compare frame pacing across builds of a game or graphics application. Rezeal Performance checks matched conditions in Intel PresentMon captures, then summarizes paired FPS, frametime, stutters and regression thresholds. Use the Minecraft Java filter or select another running Windows process. Share a report as JSON, Markdown or standalone HTML without uploading captures.
 
 The tool originated in Rezeal's performance tooling. It works without the Rezeal launcher or client. Rezeal's in-game exporter is an optional input.
 
 **Prefer a graphical workspace?** Run `node runs.cjs studio` and open the printed local address. Try a synthetic recording, compare matched runs, and export reports from your browser. The Windows x64 portable build includes Node and a launcher script. The [Studio quickstart](docs/studio-quickstart.md) covers the guided workflow and the separate requirements for real capture. The command-line workflow below remains available.
+
+Use the [laboratory guide](docs/laboratory.md) for Live Monitor, local hardware detection, generic application conditions, multi-candidate sessions, report checksums and the live PresentMon acceptance procedure.
 
 ## Try a comparison
 

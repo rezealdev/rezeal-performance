@@ -34,9 +34,9 @@ $runtime = Join-Path $stage 'runtime'
 $null = New-Item -ItemType Directory -Path $app,$runtime
 $files = @(
     'LICENSE','README.md','package.json','api.cjs','capture.cjs','gate.cjs','index.d.cts',
-    'reports.cjs','runs.cjs','series.cjs','wizard.cjs',
+    'laboratory.cjs','reports.cjs','runs.cjs','series.cjs','telemetry.cjs','wizard.cjs',
     'studio/app.js','studio/demo.cjs','studio/index.html','studio/server.cjs','studio/storage.cjs','studio/style.css',
-    'docs/studio-quickstart.md','docs/synthetic-report.png','CONTRIBUTING.md','CODE_OF_CONDUCT.md',
+    'docs/studio-quickstart.md','docs/laboratory.md','docs/synthetic-report.png','CONTRIBUTING.md','CODE_OF_CONDUCT.md',
     'ROADMAP.md','CHANGELOG.md','SECURITY.md','examples/conditions.example.json','examples/series.cjs',
     'examples/gate-policy.json','examples/gate-policy.synthetic.json','examples/github-actions-regression.yml'
 )

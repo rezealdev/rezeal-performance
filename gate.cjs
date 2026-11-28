@@ -90,4 +90,4 @@ function evaluateGate(loadInputs, rawPolicy) {
 }
 
 const EXIT_CODES = Object.freeze({ pass: 0, regression: 2, inconclusive: 3 });
-module.exports = { evaluateGate, EXIT_CODES };
+module.exports = { evaluateGate, validatePolicy, EXIT_CODES };

@@ -5,6 +5,7 @@ const path = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
 const { spawn, spawnSync } = require('node:child_process');
 const { captureCoverage, read } = require('./runs.cjs');
+const CAPTURE_LIMIT = 32 * 1024 * 1024;
 
 const CONSOLE_NAME = /^presentmon(?:[-_.][a-z0-9][a-z0-9._-]*)?\.exe$/i;
 const OPTIONS = [
@@ -25,6 +26,15 @@ $items = @(Get-CimInstance -ClassName Win32_Process -Filter "Name='javaw.exe' OR
     [pscustomobject]@{pid=[long]$_.ProcessId; executable=[string]$_.Name; identity=$_.CreationDate.ToUniversalTime().ToString('o'); evidence=$evidence}
   }
 })
+ConvertTo-Json -InputObject $items -Depth 2 -Compress
+`;
+const APPLICATION_QUERY = String.raw`
+$ErrorActionPreference = 'Stop'
+$items = @(Get-CimInstance -ClassName Win32_Process -Property Name,ProcessId,CreationDate |
+  Where-Object { $_.CreationDate -and $_.ProcessId -gt 4 -and $_.Name -match '^[a-zA-Z0-9][a-zA-Z0-9 ._()+-]{0,115}\.exe$' } |
+  Sort-Object Name,ProcessId | Select-Object -First 512 | ForEach-Object {
+    [pscustomobject]@{pid=[long]$_.ProcessId; executable=[string]$_.Name; identity=$_.CreationDate.ToUniversalTime().ToString('o'); evidence='windows-process'}
+  })
 ConvertTo-Json -InputObject $items -Depth 2 -Compress
 `;
 
@@ -118,13 +128,19 @@ function detectConsole(explicit) {
   throw Error('Installed PresentMon candidates did not advertise the required Console flags. Run doctor --presentmon with the Console executable.');
 }
 
-function windowsProcesses() {
+function targetMode(value = 'minecraft') {
+  if (!['minecraft', 'application'].includes(value)) throw Error('Target must be minecraft or application.');
+  return value;
+}
+
+function windowsProcesses(target) {
   requireWindows();
+  const query = targetMode(target) === 'application' ? APPLICATION_QUERY : PROCESS_QUERY;
   const powershell = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const result = spawnSync(powershell, [
-    '-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(PROCESS_QUERY, 'utf16le').toString('base64'),
+    '-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(query, 'utf16le').toString('base64'),
   ], { encoding: 'utf8', windowsHide: true, timeout: 10000, maxBuffer: 256 * 1024 });
-  if (result.status !== 0 || result.error) throw Error('Could not list Minecraft Java processes. Check local process-query permissions.');
+  if (result.status !== 0 || result.error) throw Error('Could not list eligible processes. Check local process-query permissions.');
   try {
     return JSON.parse(result.stdout.trim());
   } catch {
@@ -133,7 +149,18 @@ function windowsProcesses() {
 }
 
 function listMinecraft() {
-  return windowsProcesses().map(({ pid, executable, evidence }) => ({ pid, executable, evidence }));
+  return listTargets('minecraft', false);
+}
+
+function selectionFor({ pid, identity }) {
+  return createHash('sha256').update(String(pid) + '\0' + identity).digest('hex');
+}
+
+function listTargets(target = 'minecraft', includeSelection = true) {
+  return windowsProcesses(targetMode(target)).map(process => {
+    const { pid, executable, evidence } = process;
+    return { pid, executable, evidence, ...(includeSelection ? { selection: selectionFor(process) } : {}) };
+  });
 }
 
 function boundedInteger(value, min, max, label) {
@@ -179,12 +206,24 @@ function runCollector(executable, args, timeoutMs, control = {}, dependencies = 
     const timer = setTimeout(() => stop('timed out'), timeoutMs);
     const started = performance.now();
     let ticker;
-    if (control.onProgress) {
+    if (control.onProgress || control.outputFile) {
       const update = () => {
+        if (control.outputFile) {
+          try {
+            const file = fs.lstatSync(control.outputFile, { throwIfNoEntry: false });
+            if (file && (!file.isFile() || file.size > CAPTURE_LIMIT)) {
+              stop('stopped because output exceeded the capture limit or was not a regular file');
+              return;
+            }
+          } catch {
+            stop('stopped because its output could not be inspected');
+            return;
+          }
+        }
         const elapsed = (performance.now() - started) / 1000;
         const phase = elapsed < control.warmup ? 'warmup'
           : elapsed < control.warmup + control.duration ? 'recording' : 'finishing';
-        control.onProgress({ phase, elapsedSeconds: Math.floor(elapsed) });
+        control.onProgress?.({ phase, elapsedSeconds: Math.floor(elapsed) });
       };
       update();
       ticker = setInterval(update, 500);
@@ -223,14 +262,17 @@ function runCollector(executable, args, timeoutMs, control = {}, dependencies = 
 }
 
 async function capture(options, dependencies = {}) {
+  const target = targetMode(options.target);
   const pid = boundedInteger(options.pid, 1, 4294967295, 'Process ID');
   const warmup = boundedInteger(options.warmup, 0, 600, 'Warm-up seconds');
   const duration = boundedInteger(options.duration, 1, 1800, 'Capture seconds');
   if (options.signal?.aborted) throw Error('PresentMon recording was cancelled.');
+  if (target === 'application' && !/^[a-f0-9]{64}$/.test(options.selection ?? '')) throw Error('Refresh the process list and select a running application.');
   const console = (dependencies.detect ?? detectConsole)(options.presentmon);
   const findProcess = dependencies.processes ?? windowsProcesses;
-  const begin = findProcess().find((process) => process.pid === pid);
-  if (!begin) throw Error('PID is not listed as a running Minecraft Java candidate. Run processes first.');
+  const begin = findProcess(target).find((process) => process.pid === pid);
+  if (!begin?.identity) throw Error('PID is not listed as a running ' + (target === 'minecraft' ? 'Minecraft Java candidate' : 'application') + '. Refresh the process list.');
+  if (options.selection !== undefined && options.selection !== selectionFor(begin)) throw Error('The target process changed since selection. Refresh the process list.');
   const directory = path.resolve(options.out);
   if (fs.existsSync(directory)) throw Error('Capture output already exists. Choose a new directory.');
   fs.mkdirSync(directory, { mode: 0o700 });
@@ -240,10 +282,10 @@ async function capture(options, dependencies = {}) {
   try {
     const args = captureArguments(pid, warmup, duration, captureFile, session);
     await (dependencies.run ?? runCollector)(console.executable, args, (warmup + duration + 30) * 1000, {
-      signal: options.signal, onProgress: options.onProgress, warmup, duration,
+      signal: options.signal, onProgress: options.onProgress, warmup, duration, outputFile: captureFile,
     });
     if (options.signal?.aborted) throw Error('PresentMon recording was cancelled.');
-    const end = findProcess().find((process) => process.pid === pid);
+    const end = findProcess(target).find((process) => process.pid === pid);
     if (end?.identity !== begin.identity) throw Error('The target exited or its PID was reused during capture.');
     const bytes = read(captureFile);
     const streams = captureCoverage(bytes, pid);
@@ -265,4 +307,4 @@ async function capture(options, dependencies = {}) {
   }
 }
 
-module.exports = { detectConsole, inspectConsole, listMinecraft, boundedInteger, captureArguments, capture, isConsole, runCollector };
+module.exports = { detectConsole, inspectConsole, listMinecraft, listTargets, targetMode, selectionFor, boundedInteger, captureArguments, capture, isConsole, runCollector };

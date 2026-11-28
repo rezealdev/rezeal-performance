@@ -138,6 +138,9 @@ function createStorage(dataDir) {
       return entries(reports, '.json').slice(0, 50).flatMap(({ name }) => {
         try {
           const { id, createdAt, series } = readReport(name.slice(0, -5));
+          if (series.type === 'rezeal-performance-laboratory') {
+            return [{ id, createdAt, dataKind: series.dataKind, session: series.name, groups: series.comparisons.length }];
+          }
           return [{ id, createdAt, dataKind: series.dataKind, baseline: series.baselineLabel, candidate: series.candidateLabel, pairs: series.pairs.length }];
         } catch { return []; }
       }).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
