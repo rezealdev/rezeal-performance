@@ -22,6 +22,21 @@ The laboratory runs locally with no dependencies outside Node.js 22, 24 or 26. O
 
 PresentMon Console v2.4.0 documents CSV output to stdout. The application keeps file-based frame collection until live delivery latency, interruptions, and ETW cleanup have passed live QA. The GUI does not treat PresentMon launch progress as frame data. No PresentMon binary is included. The Console's upstream MIT license and the Node runtime's own bundled notices remain separate from this project's GPL-3.0-only license.
 
+### PresentMon 2.4.0 CSV
+
+Rezeal uses only the three selection and interval fields. Header matching is case-insensitive and duplicate columns are rejected, including duplicates of optional fields. The capture fingerprint covers the original bytes. The default v2 `FrameTime` column has a different meaning and does not substitute for the present interval.
+
+| PresentMon v1 columns | Meaning and units |
+| --- | --- |
+| `Application`, `ProcessID`, `SwapChainAddress` | Process module name, integer PID and hexadecimal swap-chain address. |
+| `Runtime`, `SyncInterval`, `PresentFlags`, `Dropped` | Runtime label, sync interval (display refresh intervals, `-1` if unavailable), API flags and whether a present failed to reach the screen (`1`) or was presented (`0`). |
+| `TimeInSeconds`, `msInPresentAPI`, `msBetweenPresents` | Present start in seconds on the trace timeline (local date-time text when requested), time in the Present API in ms, and elapsed ms between consecutive submissions in the selected stream. |
+| `AllowsTearing`, `PresentMode`, `msUntilRenderComplete`, `msUntilDisplayed`, `msBetweenDisplayChange`, `msFlipDelay` | Optional display tracking. Tearing flag, presentation mode, and render completion, display, display-change interval and flip delay in ms. |
+| `msUntilRenderStart`, `msGPUActive`, `msGPUVideoActive`, `msSinceInput` | Optional render-start latency, GPU work, video-engine work and time since input, in ms. Rezeal capture disables input tracking. |
+| `QPCTime`, `msDisplayTime`, `FrameId` | Optional performance-counter timestamp in ticks or ms, display timestamp in ms (`NA` if unavailable), and numeric frame ID. |
+
+The timestamps and non-interval fields may contain missing-data markers or zero, such as zero display latency for a discarded present. A positive first interval is retained because the collector may already have tracked its predecessor. Only an initial zero or `NA` interval in the selected stream is skipped as an anchor. Rezeal keeps valid intervals of all lengths, including submissions marked `Dropped=1`. Reported FPS is the submission rate, not the display refresh or delivery rate. The regression fixture uses the original column names, three rounded intervals from a local QA capture, and placeholder identity and contextual values. [PresentMon v2.4.0 CSV writer](https://github.com/GameTechDev/PresentMon/blob/v2.4.0/PresentMon/CsvOutput.cpp) · [Metric calculation](https://github.com/GameTechDev/PresentMon/blob/v2.4.0/PresentMon/OutputThread.cpp)
+
 ## Quality and integrity
 
 - **Qualified** means valid, matched and sufficiently repeatable under the configured checks. It does not certify scientific significance.

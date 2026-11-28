@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { createHash, randomUUID } = require('node:crypto');
 const { channel } = require('node:diagnostics_channel');
 const { once } = require('node:events');
 const fs = require('node:fs');
@@ -266,6 +267,35 @@ test('synthetic capture is cancellable, preserves its provenance, and can be dec
   assert.equal(refused.status, 400);
   assert.match(refused.body.error, /cannot be used as measured/);
   assert.equal((await app.request('remove-capture', { id: second.id })).status, 200);
+});
+
+test('Studio inspects and imports an unmodified PresentMon v1 header', async (t) => {
+  const app = await fixture(t);
+  const id = randomUUID();
+  const directory = path.join(app.directory, 'captures', id);
+  const bytes = fs.readFileSync(path.join(__dirname, 'test-fixtures', 'presentmon-2.4.0-v1-redacted.csv'));
+  fs.mkdirSync(directory);
+  fs.writeFileSync(path.join(directory, 'capture.csv'), bytes);
+  fs.writeFileSync(path.join(directory, 'capture.json'), JSON.stringify({
+    schema: 1, type: 'rezeal-presentmon-capture', dataKind: 'synthetic',
+    observed: { processId: 42, processEvidence: 'windows-process', collectorVersion: '2.4.0',
+      csvSha256: createHash('sha256').update(bytes).digest('hex') },
+    requested: { delaySeconds: 60, durationSeconds: 15 },
+  }));
+  const info = await app.request('capture-info?id=' + id);
+  assert.equal(info.status, 200);
+  const [{ swapchain, samples, measuredMs }] = info.body.streams;
+  const summary = await app.request('frame-summary?id=' + id + '&stream=' + swapchain);
+  assert.equal(summary.status, 200);
+  assert.equal(summary.body.frames.samples, samples);
+  assert.equal(summary.body.frames.measuredMs, measuredMs);
+  const result = await app.request('import', { id, swapchain, conditions: {
+    participant: 'Fixture A', application: 'QA Graphics', scenario: 'fixture scene', hardware: 'fixture hardware',
+    graphics: 'fixture settings', build: 'fixture build', route: 'fixture route', width: 1280, height: 720,
+    fpsCap: 0, warmupSeconds: 60, vsync: false,
+  } });
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  assert.equal(result.body.ready, false);
 });
 
 test('studio separates host observations, application selection, synthetic preview, and session reports', async (t) => {

@@ -54,7 +54,7 @@ The wizard records gameplay conditions and data kind as operator declarations in
 
 A useful test is checking a mod update against its previous build. Run both builds on the same system with the same game version, world copy, graphics settings, and camera route. Give each build its own build fingerprint. Use a label to describe each setup, such as Lunar Client, Badlion Client, OneClient, LabyMod, Prism profile, Fabric, Forge, or NeoForge. The analyzer reads the required CSV columns. Client integrations and game compatibility are outside its scope.
 
-1. Use the same pinned version of Intel PresentMon Console on Windows. Capture one process and one gameplay swap chain using `--v1_metrics`. The CSV must contain `ProcessID`, `SwapChainAddress`, and `MsBetweenPresents`. The PIDs and swap chain addresses may differ between runs.
+1. Use the same pinned version of Intel PresentMon Console on Windows. Capture one process and one gameplay swap chain using `--v1_metrics`. The CSV must contain `ProcessID`, `SwapChainAddress`, and `msBetweenPresents`. Older `MsBetweenPresents` headers still work. Headers that differ only in case are rejected if both appear in the same file. The PIDs and swap chain addresses may differ between runs.
 2. Warm up for at least 60 seconds after the world has loaded. Capture at least 30 uninterrupted seconds and 3,000 intervals per run. Alternate the order of builds and take at least three matched pairs before interpreting a trend.
 3. Prepare a conditions file for each capture. Use the field values and fingerprints from your own run.
 4. Import the CSV files and compare the resulting reports. The PIDs, addresses, and collector version below are examples.

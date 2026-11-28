@@ -7,7 +7,7 @@ const path = require('node:path');
 const { test } = require('node:test');
 const { EventEmitter } = require('node:events');
 const { capture, inspectConsole, captureArguments, isConsole, runCollector, selectionFor } = require('./capture.cjs');
-const { presentMonStreams, cli } = require('./runs.cjs');
+const { presentMonStreams, captureCoverage, readFrames, cli } = require('./runs.cjs');
 
 const consolePath = path.resolve('PresentMon-2.4.0.exe');
 const args = captureArguments(42, 60, 45, 'a file.csv', 'rezeal-local-test');
@@ -51,6 +51,35 @@ test('capture uses a unique isolated-session argument plan without input trackin
   assert.ok(!args.some((arg) => /admin|existing|exclude_dropped/.test(arg)));
   assert.deepEqual(presentMonStreams(Buffer.from(csv), 42), [{ swapchain: '0xaa', rows: 2 }]);
   assert.match(cli(['--help']), /capture --pid <value>/);
+});
+
+test('PresentMon 2.4.0 headers work across stream selection, coverage and CLI import', (t) => {
+  const fixture = path.join(__dirname, 'test-fixtures', 'presentmon-2.4.0-v1-redacted.csv');
+  const bytes = fs.readFileSync(fixture);
+  const selection = { processId: 42, swapchain: '0x000000000000002a' };
+  assert.deepEqual(presentMonStreams(bytes, 42), [{ swapchain: selection.swapchain, rows: 3 }]);
+  const [coverage] = captureCoverage(bytes, 42);
+  assert.equal(coverage.swapchain, selection.swapchain);
+  assert.equal(coverage.samples, 3);
+  assert.ok(Math.abs(coverage.measuredMs - 15.01) < 1e-12);
+  const summary = readFrames(bytes, selection);
+  const legacy = Buffer.from(bytes.toString().replace('msBetweenPresents', 'MsBetweenPresents'));
+  assert.deepEqual(readFrames(legacy, selection), summary);
+  assert.equal(summary.anchors, 0);
+  for (const duplicate of ['MsBetweenPresents', 'processid', 'MSGPUACTIVE']) {
+    const invalid = Buffer.from(bytes.toString().replace('\n', ',' + duplicate + '\n'));
+    for (const parse of [b => presentMonStreams(b, 42), b => captureCoverage(b, 42), b => readFrames(b, selection)]) {
+      assert.throws(() => parse(invalid), /Duplicate CSV column/);
+    }
+  }
+  const directory = fs.mkdtempSync(path.join(tmpdir(), 'rezeal-csv-import-'));
+  const out = path.join(directory, 'run.json');
+  const conditionsFile = path.join(__dirname, 'examples', 'conditions.example.json');
+  t.after(() => { fs.rmSync(out, { force: true }); fs.rmdirSync(directory); });
+  assert.equal(cli(['import-presentmon', '--csv', fixture, '--process-id', '42', '--swapchain', selection.swapchain,
+    '--collector-version', '2.4.0', '--conditions', conditionsFile, '--data-kind', 'synthetic', '--out', out]),
+  'rezeal-performance-run');
+  assert.deepEqual(JSON.parse(fs.readFileSync(out, 'utf8')).frames, summary.frames);
 });
 
 test('capture publishes observed metadata only after a successful, unchanged target', async () => {

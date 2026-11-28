@@ -81,10 +81,11 @@ function ready(r){return !!(r.conditions&&r.frames.samples>=3000&&r.frames.measu
 
 function presentMonCsv(bytes) {
  need(Buffer.isBuffer(bytes)&&bytes.length<=LIMIT,'Input must be a CSV Buffer of at most 32 MiB');
- const rows=csv(bytes.toString('utf8').replace(/^\uFEFF/,'')),header=rows.shift();
+ const rows=csv(bytes.toString('utf8').replace(/^\uFEFF/,''));
+ const header=rows.shift().map(name=>name.toLowerCase());
  need(new Set(header).size===header.length,'Duplicate CSV column');
- const indices=['ProcessID','SwapChainAddress','MsBetweenPresents'].map(k=>{
-  const i=header.indexOf(k);
+ const indices=['ProcessID','SwapChainAddress','msBetweenPresents'].map(k=>{
+  const i=header.indexOf(k.toLowerCase());
   need(i>=0,'Use PresentMon --v1_metrics; missing '+k);
   return i;
  });

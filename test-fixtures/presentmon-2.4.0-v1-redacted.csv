@@ -1,0 +1,4 @@
+Application,ProcessID,SwapChainAddress,Runtime,SyncInterval,PresentFlags,Dropped,TimeInSeconds,msInPresentAPI,msBetweenPresents,AllowsTearing,PresentMode,msUntilRenderComplete,msUntilDisplayed,msBetweenDisplayChange,msFlipDelay,msUntilRenderStart,msGPUActive
+qa-graphics.exe,42,0x000000000000002A,D3D9,-1,0,0,0.01,0.10,5.03,0,Composed: Copy with GPU GDI,0.10,1.50,0,0,0,0.10
+qa-graphics.exe,42,0x000000000000002A,D3D9,-1,0,0,0.01,0.10,5.00,0,Composed: Copy with GPU GDI,0.10,1.50,0,0,0,0.10
+qa-graphics.exe,42,0x000000000000002A,D3D9,-1,0,0,0.01,0.10,4.98,0,Composed: Copy with GPU GDI,0.10,1.50,0,0,0,0.10
