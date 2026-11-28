@@ -1,14 +1,46 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { channel } = require('node:diagnostics_channel');
+const { once } = require('node:events');
 const fs = require('node:fs');
 const http = require('node:http');
+const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const { test } = require('node:test');
 const { startStudio } = require('./studio/server.cjs');
 const { syntheticPairs } = require('./studio/demo.cjs');
+
+function nativePage(url) {
+  return new Promise((resolve, reject) => {
+    const request = http.get(url, { agent: false, signal: AbortSignal.timeout(15000) }, async (response) => {
+      try {
+        const chunks = [];
+        for await (const chunk of response) chunks.push(chunk);
+        resolve({ status: response.statusCode, headers: response.headers, bytes: Buffer.concat(chunks) });
+      } catch (error) { reject(error); }
+    });
+    request.once('error', reject);
+  });
+}
+
+function observePage(app, t) {
+  const port = Number(new URL(app.origin).port);
+  const events = [];
+  for (const [name, phase] of [['http.server.request.start', 'start'], ['http.server.response.finish', 'finish']]) {
+    const source = channel(name);
+    const listener = ({ request, response, socket }) => {
+      if (socket?.localPort === port && request.url === '/') {
+        events.push({ phase, status: phase === 'finish' ? response.statusCode : undefined });
+      }
+    };
+    source.subscribe(listener);
+    t.after(() => source.unsubscribe(listener));
+  }
+  return events;
+}
 
 async function fixture(t, dependencies) {
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'rezeal-studio-test-'));
@@ -42,9 +74,42 @@ async function fixture(t, dependencies) {
 test('loopback studio requires its session token, host and origin policies, and bounded requests', async (t) => {
   const app = await fixture(t);
   assert.match(app.origin, /^http:\/\/127\.0\.0\.1:\d+$/);
-  const page = await fetch(app.origin);
-  assert.match(await page.text(), /Open synthetic example/);
-  assert.match(page.headers.get('content-security-policy'), /frame-ancestors 'none'/);
+  const events = observePage(app, t);
+  const expected = fs.readFileSync(path.join(__dirname, 'studio', 'index.html'));
+  const environment = {
+    node: process.version, v8: process.versions.v8, undici: process.versions.undici,
+    httpProxyConfigured: Boolean(process.env.http_proxy ?? process.env.HTTP_PROXY),
+    loopbackBypassConfigured: /(?:^|,)\s*127\.0\.0\.1\s*(?:,|$)/.test(process.env.no_proxy ?? process.env.NO_PROXY ?? ''),
+    envProxyEnabled: process.env.NODE_USE_ENV_PROXY === '1' || process.execArgv.includes('--use-env-proxy')
+      || /(?:^|\s)--use-env-proxy(?:\s|$)/.test(process.env.NODE_OPTIONS ?? ''),
+  };
+  async function fetchPage() {
+    const response = await fetch(app.origin, { signal: AbortSignal.timeout(15000) });
+    return { status: response.status, headers: Object.fromEntries(response.headers), bytes: Buffer.from(await response.arrayBuffer()) };
+  }
+  for (const [transport, load] of [['fetch', fetchPage], ['node:http', () => nativePage(app.origin)]]) {
+    events.length = 0;
+    const started = performance.now();
+    let page;
+    try {
+      page = await load();
+    } catch (error) {
+      t.diagnostic(JSON.stringify({ environment, transport, elapsedMs: Math.round(performance.now() - started),
+        code: error.cause?.code ?? error.code, events }));
+      throw error;
+    }
+    const contentLength = page.headers['content-length'];
+    const diagnostic = JSON.stringify({ environment, transport, status: page.status, elapsedMs: Math.round(performance.now() - started),
+      bytes: page.bytes.length, expectedBytes: expected.length, contentLength: Number(contentLength),
+      isHtml: page.headers['content-type'] === 'text/html; charset=utf-8', events });
+    assert.equal(page.status, 200, diagnostic);
+    assert.equal(page.headers['content-type'], 'text/html; charset=utf-8', diagnostic);
+    assert.equal(contentLength, String(expected.length), diagnostic);
+    assert.ok(page.bytes.equals(expected), diagnostic);
+    assert.match(page.bytes.toString('utf8'), /Open synthetic example/);
+    assert.match(page.headers['content-security-policy'], /frame-ancestors 'none'/);
+    assert.deepEqual(events, [{ phase: 'start', status: undefined }, { phase: 'finish', status: 200 }], diagnostic);
+  }
   assert.equal((await fetch(app.origin + '/api/state')).status, 401);
   assert.equal((await app.request('state', undefined, { origin: 'https://example.invalid' })).status, 403);
   const wrongHost = await new Promise((resolve, reject) => {
@@ -57,6 +122,21 @@ test('loopback studio requires its session token, host and origin policies, and 
   assert.equal((await app.request('capture', { confirm: false })).status, 400);
   assert.equal((await app.request('report?id=..%2Fsettings')).status, 400);
   assert.equal((await app.request('settings', { collector: '\\\\remote\\PresentMon.exe', warmup: 60, duration: 60 })).status, 400);
+});
+
+test('studio shutdown closes a socket with incomplete request headers', async (t) => {
+  const app = await fixture(t);
+  const address = new URL(app.origin);
+  const socket = net.connect(Number(address.port), address.hostname);
+  try {
+    await once(socket, 'connect');
+    socket.write('GET / HTTP/1.1\r\nHost: ' + address.host + '\r\n');
+    assert.equal((await nativePage(app.origin)).status, 200);
+    const closed = once(socket, 'close', { signal: AbortSignal.timeout(2000) });
+    await Promise.all([closed, app.close()]);
+  } finally {
+    socket.destroy();
+  }
 });
 
 test('studio persists preferences and synthetic history and exports all three report formats', async (t) => {

@@ -29,6 +29,7 @@ function send(res, status, data, contentType = 'application/json', headers = {})
     'Content-Security-Policy': CSP, 'X-Content-Type-Options': 'nosniff',
     'Cross-Origin-Resource-Policy': 'same-origin', 'Referrer-Policy': 'no-referrer',
     'Cache-Control': 'no-store', ...headers,
+    'Content-Length': Buffer.byteLength(payload),
   });
   res.end(payload);
 }
@@ -318,12 +319,15 @@ async function startStudio(options = {}, dependencies = {}) {
   return {
     origin, url: origin + '/#' + token,
     async close() {
+      const closed = new Promise((resolve) => server.close(resolve));
+      // Shutdown also stops Node's request timeout checks. Drop incomplete requests explicitly.
+      server.closeAllConnections();
       const running = active;
       if (running) {
         running.controller.abort();
         await running.finished;
       }
-      await new Promise((resolve) => server.close(resolve));
+      await closed;
     },
   };
 }
