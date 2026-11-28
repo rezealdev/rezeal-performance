@@ -219,8 +219,11 @@ const COMMAND_OPTIONS = new Map([
  ['capture', ['--pid', '--warmup', '--duration', '--out']],
  ['wizard', ['--out']],
  ['gate', ['--manifest', '--policy', '--out']],
+ ['studio', []],
 ]);
-const OPTIONAL_OPTIONS = new Map([['doctor', ['--presentmon']], ['capture', ['--presentmon']]]);
+const OPTIONAL_OPTIONS = new Map([
+ ['doctor', ['--presentmon']], ['capture', ['--presentmon']], ['studio', ['--data', '--open']],
+]);
 
 function cli([command, ...args]) {
  if (!command || ((command === '--help' || command === '-h') && args.length === 0)) {
@@ -243,6 +246,7 @@ function cli([command, ...args]) {
   o[option] = args[index + 1];
  }
  for (const option of expected) need(Object.hasOwn(o, option), `Missing required option: ${option}`);
+ if (command === 'studio') return require('./studio/server.cjs').runStudio({dataDir:o['--data'],open:o['--open']});
  if (command === 'doctor') return JSON.stringify(require('./capture.cjs').detectConsole(o['--presentmon']), null, 2);
  if (command === 'processes') return JSON.stringify(require('./capture.cjs').listMinecraft(), null, 2);
  if (command === 'capture') return require('./capture.cjs').capture({

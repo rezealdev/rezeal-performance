@@ -1,0 +1,141 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const http = require('node:http');
+const os = require('node:os');
+const path = require('node:path');
+const { setTimeout: delay } = require('node:timers/promises');
+const { test } = require('node:test');
+const { startStudio } = require('./studio/server.cjs');
+const { syntheticPairs } = require('./studio/demo.cjs');
+
+async function fixture(t, dependencies) {
+  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'rezeal-studio-test-'));
+  assert.match(path.basename(temporary), /^rezeal-studio-test-[A-Za-z0-9]+$/);
+  assert.equal(path.resolve(path.dirname(temporary)), path.resolve(os.tmpdir()));
+  let studio = await startStudio({ dataDir: temporary }, dependencies);
+  function session(next) {
+    studio = next;
+    const token = new URL(studio.url).hash.slice(1);
+    return { ...studio, request: async (route, input, headers = {}) => {
+      const response = await fetch(studio.origin + '/api/' + route, {
+        headers: { 'x-rezeal-token': token, 'content-type': 'application/json', ...headers },
+        method: input === undefined ? 'GET' : 'POST',
+        body: input === undefined ? undefined : JSON.stringify(input),
+      });
+      const type = response.headers.get('content-type');
+      return { status: response.status, headers: response.headers,
+        body: type?.startsWith('application/json') ? await response.json() : await response.text() };
+    } };
+  }
+  t.after(async () => {
+    await studio.close();
+    fs.rmSync(temporary, { recursive: true, force: true });
+  });
+  return { ...session(studio), directory: temporary, restart: async () => {
+    await studio.close();
+    return session(await startStudio({ dataDir: temporary }, dependencies));
+  } };
+}
+
+test('loopback studio requires its session token, host and origin policies, and bounded requests', async (t) => {
+  const app = await fixture(t);
+  assert.match(app.origin, /^http:\/\/127\.0\.0\.1:\d+$/);
+  const page = await fetch(app.origin);
+  assert.match(await page.text(), /Open synthetic example/);
+  assert.match(page.headers.get('content-security-policy'), /frame-ancestors 'none'/);
+  assert.equal((await fetch(app.origin + '/api/state')).status, 401);
+  assert.equal((await app.request('state', undefined, { origin: 'https://example.invalid' })).status, 403);
+  const wrongHost = await new Promise((resolve, reject) => {
+    http.get(app.origin, { headers: { Host: 'example.invalid' } }, (response) => {
+      response.resume(); resolve(response.statusCode);
+    }).on('error', reject);
+  });
+  assert.equal(wrongHost, 403);
+  assert.equal((await app.request('settings', { collector: 'a'.repeat(4 * 1024 * 1024) })).status, 413);
+  assert.equal((await app.request('capture', { confirm: false })).status, 400);
+  assert.equal((await app.request('report?id=..%2Fsettings')).status, 400);
+  assert.equal((await app.request('settings', { collector: '\\\\remote\\PresentMon.exe', warmup: 60, duration: 60 })).status, 400);
+});
+
+test('studio persists preferences and synthetic history and exports all three report formats', async (t) => {
+  const app = await fixture(t);
+  const prefs = { collector: 'C:\\Fixture\\PresentMon.exe', warmup: 75, duration: 90 };
+  assert.equal((await app.request('settings', prefs)).status, 200);
+  const report = (await app.request('synthetic', {})).body;
+  assert.equal(report.series.dataKind, 'synthetic');
+  assert.equal(report.series.pairs.length, 3);
+  for (const [format, expected] of [['json', /rezeal-performance-series/], ['markdown', /## Interpretation/], ['html', /Average FPS by matched pair/]]) {
+    const output = await app.request('export?id=' + report.id + '&format=' + format);
+    assert.equal(output.status, 200);
+    assert.match(output.headers.get('content-disposition'), /attachment/);
+    assert.match(output.body, expected);
+  }
+  const second = await app.restart();
+  const state = (await second.request('state')).body;
+  assert.deepEqual(state.settings, prefs);
+  assert.equal(state.reports[0].id, report.id);
+  assert.equal((await second.request('remove-report', { id: report.id })).status, 200);
+  assert.equal((await second.request('report?id=' + report.id)).status, 404);
+});
+
+test('studio fails unmatched captures and treats HTML-looking labels as invalid', async (t) => {
+  const app = await fixture(t);
+  const pairs = syntheticPairs();
+  const input = {
+    dataKind: 'synthetic', baseline: pairs.map((pair) => ({ run: pair.baseline })),
+    candidate: pairs.map((pair) => ({ run: pair.candidate })),
+  };
+  assert.equal((await app.request('compare', input)).status, 200);
+  pairs[1].candidate.conditions.resolution = [640, 480];
+  const mismatch = await app.request('compare', input);
+  assert.equal(mismatch.status, 400);
+  assert.match(mismatch.body.error, /Conditions differ/);
+  pairs[1].candidate.conditions.resolution = [1280, 720];
+  pairs[1].candidate.conditions.participant = '<img src=x>';
+  const injected = await app.request('compare', input);
+  assert.equal(injected.status, 400);
+  assert.match(injected.body.error, /participant label/);
+});
+
+async function waitJob(app, id, acceptable) {
+  for (let attempt = 0; attempt < 80; attempt++) {
+    const { job } = (await app.request('job?id=' + id)).body;
+    if (acceptable.includes(job?.phase)) return job;
+    await delay(35);
+  }
+  throw Error('Capture fixture did not reach ' + acceptable.join(', '));
+}
+
+test('synthetic capture is cancellable, preserves its provenance, and can be declared locally', async (t) => {
+  const app = await fixture(t, { capture: () => assert.fail('Synthetic recording may not call PresentMon') });
+  const first = (await app.request('simulate', {})).body;
+  assert.equal(first.dataKind, 'synthetic');
+  assert.equal((await app.request('cancel', {})).status, 200);
+  assert.equal((await waitJob(app, first.id, ['cancelled'])).phase, 'cancelled');
+  assert.equal((await app.request('state')).body.captures.length, 0);
+  const second = (await app.request('simulate', {})).body;
+  await waitJob(app, second.id, ['complete']);
+  const info = (await app.request('capture-info?id=' + second.id)).body;
+  assert.equal(info.dataKind, 'synthetic');
+  assert.equal(info.streams[0].samples, 10000);
+
+  const saved = await app.request('import', {
+    id: second.id, swapchain: info.streams[0].swapchain,
+    conditions: {
+      participant: 'Synthetic baseline', minecraft: '1.21.1', javaMajor: 21,
+      width: 1280, height: 720, renderDistance: 12, simulationDistance: 8, fpsCap: 0, warmupSeconds: 60,
+      vsync: false, hardware: 'test computer', world: 'test world', graphics: 'tested settings',
+      build: 'fixture build', route: 'fixture route',
+    },
+  });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.body.ready, true);
+  const refused = await app.request('compare', {
+    baseline: [{ id: second.id }], candidate: [{ id: second.id }], dataKind: 'measured',
+  });
+  assert.equal(refused.status, 400);
+  assert.match(refused.body.error, /cannot be used as measured/);
+  assert.equal((await app.request('remove-capture', { id: second.id })).status, 200);
+});

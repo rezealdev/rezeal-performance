@@ -9,9 +9,9 @@
   "types": "./index.d.cts",
   "exports": { ".": { "types": "./index.d.cts", "default": "./api.cjs" } },
   "bin": { "rezeal-performance": "runs.cjs" },
-  "files": ["api.cjs", "capture.cjs", "gate.cjs", "index.d.cts", "reports.cjs", "runs.cjs", "series.cjs", "wizard.cjs"],
+  "files": ["api.cjs", "capture.cjs", "gate.cjs", "index.d.cts", "reports.cjs", "runs.cjs", "series.cjs", "wizard.cjs", "studio"],
   "scripts": {
-    "build": "node --check api.cjs && node --check runs.cjs && node --check capture.cjs && node --check wizard.cjs && node --check gate.cjs && node --check example.cjs && node --check series.cjs && node --check reports.cjs && node --check examples/series.cjs",
+    "build": "node --check api.cjs && node --check runs.cjs && node --check capture.cjs && node --check wizard.cjs && node --check gate.cjs && node --check example.cjs && node --check series.cjs && node --check reports.cjs && node --check examples/series.cjs && node --check studio/server.cjs && node --check studio/storage.cjs && node --check studio/demo.cjs && node --check studio/app.js",
     "test": "node --test",
     "example": "node example.cjs",
     "verify-package": "node tools/verify-package.cjs"

@@ -3,7 +3,11 @@
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
 const packageMetadata = require('../package.json');
-const expected = ['LICENSE', 'README.md', 'api.cjs', 'capture.cjs', 'gate.cjs', 'index.d.cts', 'package.json', 'reports.cjs', 'runs.cjs', 'series.cjs', 'wizard.cjs'];
+const expected = [
+  'LICENSE', 'README.md', 'api.cjs', 'capture.cjs', 'gate.cjs', 'index.d.cts',
+  'package.json', 'reports.cjs', 'runs.cjs', 'series.cjs', 'wizard.cjs',
+  'studio/app.js', 'studio/demo.cjs', 'studio/index.html', 'studio/server.cjs', 'studio/storage.cjs', 'studio/style.css',
+];
 if (!process.env.npm_execpath) throw Error('Run with npm run verify-package');
 const [result] = JSON.parse(execFileSync(process.execPath, [
   process.env.npm_execpath, 'pack', '--dry-run', '--json', '--ignore-scripts',

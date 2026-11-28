@@ -20,7 +20,8 @@ function readCapture(input) {
   const metadata = JSON.parse(read(join(file, 'capture.json'), 16384));
   const observed = metadata.observed;
   const requested = metadata.requested;
-  if (metadata.schema !== 1 || metadata.type !== 'rezeal-presentmon-capture' || !observed || !requested
+  const dataKind = metadata.dataKind ?? 'measured';
+  if (metadata.schema !== 1 || metadata.type !== 'rezeal-presentmon-capture' || !['measured', 'synthetic'].includes(dataKind) || !observed || !requested
       || typeof observed.collectorVersion !== 'string' || !VERSION.test(observed.collectorVersion)
       || !PROCESS_MARKERS.includes(observed.processEvidence)
       || typeof observed.csvSha256 !== 'string' || observed.csvSha256 !== createHash('sha256').update(bytes).digest('hex')) {
@@ -32,6 +33,7 @@ function readCapture(input) {
   return {
     bytes,
     metadata: {
+      dataKind,
       observed: { processId, processEvidence: observed.processEvidence, collectorVersion: observed.collectorVersion, csvSha256: observed.csvSha256 },
       requested: { delaySeconds, durationSeconds },
     },
@@ -94,6 +96,7 @@ async function guidedBenchmark({ out, ask, say = () => {} }) {
       say('Pair ' + index + ' · ' + side);
       const input = await answer('Capture directory or CSV path');
       const { bytes, metadata } = readCapture(input);
+      if (kind === 'measured' && metadata?.dataKind === 'synthetic') throw Error('A synthetic capture cannot be used as a measured run.');
       const processId = metadata?.observed.processId ?? await numeric('CSV process ID', 1, 4294967295);
       const collectorVersion = metadata?.observed.collectorVersion
         ?? await answer('Collector version used (e.g. 2.4.0)', undefined, (value) => VERSION.test(value));

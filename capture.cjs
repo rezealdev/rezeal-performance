@@ -233,7 +233,7 @@ async function capture(options, dependencies = {}) {
   if (!begin) throw Error('PID is not listed as a running Minecraft Java candidate. Run processes first.');
   const directory = path.resolve(options.out);
   if (fs.existsSync(directory)) throw Error('Capture output already exists. Choose a new directory.');
-  fs.mkdirSync(directory);
+  fs.mkdirSync(directory, { mode: 0o700 });
   const captureFile = path.join(directory, 'capture.csv');
   const metadataFile = path.join(directory, 'capture.json');
   const session = 'rezeal-' + randomUUID();
@@ -256,7 +256,7 @@ async function capture(options, dependencies = {}) {
       observed: { processId: pid, processEvidence: begin.evidence, collectorVersion: console.version, csvSha256: createHash('sha256').update(bytes).digest('hex') },
       requested: { delaySeconds: warmup, durationSeconds: duration },
     };
-    fs.writeFileSync(metadataFile, JSON.stringify(metadata, null, 2) + '\n', { flag: 'wx' });
+    fs.writeFileSync(metadataFile, JSON.stringify(metadata, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
     return metadata.type;
   } catch (error) {
     // Leave any partial CSV for local diagnosis. Only a complete capture gets capture.json.

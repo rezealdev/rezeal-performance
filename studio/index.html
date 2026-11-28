@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Rezeal Performance</title>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#content">Skip to workspace</a>
+  <header class="top">
+    <div class="shell top-inner">
+      <div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span><span>Rezeal <b>Performance</b></span></div>
+      <nav class="tabs" role="tablist" aria-label="Workspace">
+        <button type="button" role="tab" id="tab-overview" aria-controls="overview" aria-selected="true">Overview</button>
+        <button type="button" role="tab" id="tab-benchmark" aria-controls="benchmark" aria-selected="false" tabindex="-1">Benchmark</button>
+        <button type="button" role="tab" id="tab-compare" aria-controls="compare" aria-selected="false" tabindex="-1">Compare</button>
+        <button type="button" role="tab" id="tab-reports" aria-controls="reports" aria-selected="false" tabindex="-1">Reports</button>
+        <button type="button" role="tab" id="tab-settings" aria-controls="settings" aria-selected="false" tabindex="-1">Settings</button>
+      </nav>
+    </div>
+  </header>
+  <main id="content" class="shell" tabindex="-1">
+    <div id="notice" role="status" class="notice" hidden></div>
+    <div id="error" role="alert" class="notice alert" hidden></div>
+    <section id="overview" role="tabpanel" aria-labelledby="tab-overview">
+      <div class="hero">
+        <div class="hero-copy">
+          <span class="label">Minecraft Java benchmarks</span>
+          <h1>Compare how<br>your game runs.</h1>
+          <p>Record a run, match your test conditions, and see what changed between builds.</p>
+          <div class="actions"><button class="primary" type="button" id="sample">Open synthetic example</button><button type="button" data-page="benchmark">New benchmark</button></div>
+        </div>
+        <div class="hero-visual" aria-hidden="true"><div class="terrain"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
+      </div>
+      <div class="split overview-lists">
+        <article class="panel">
+          <h2>Recent comparisons</h2><div id="recent-reports"></div>
+        </article>
+        <article class="panel">
+          <h2>Local captures</h2><div id="recent-captures"></div>
+        </article>
+      </div>
+    </section>
+    <section id="benchmark" role="tabpanel" aria-labelledby="tab-benchmark" hidden>
+      <div class="page-title"><h1>Benchmark</h1><p>Record an existing Minecraft Java process, then declare the setup you used.</p></div>
+      <div class="split">
+        <article class="panel">
+          <h2>Record a run</h2>
+          <form id="capture-form">
+            <label>Minecraft process<select id="pid" required><option value="">Choose a running process</option></select></label>
+            <button id="refresh-processes" type="button">Find Minecraft processes</button>
+            <div class="fields">
+              <label>Warm-up delay (s)<input id="warmup" type="number" min="0" max="600" required value="60"></label>
+              <label>Capture duration (s)<input id="duration" type="number" min="1" max="1800" required value="60"></label>
+            </div>
+            <label class="check"><input type="checkbox" id="confirm-capture" required> I am ready to record the selected process now.</label>
+            <div class="actions"><button id="record" class="primary" type="submit">Start recording</button><button type="button" id="cancel-capture" disabled>Cancel recording</button></div>
+          </form>
+          <button type="button" id="simulate" class="quiet section-gap">Try a synthetic recording</button>
+          <div class="job" id="job-panel" hidden><p id="job-label" role="status"></p><progress id="capture-progress" value="0" max="1" aria-label="Estimated capture progress"></progress></div>
+        </article>
+        <article class="panel">
+          <h2>Test protocol</h2>
+          <ol class="steps">
+            <li>Use the same Minecraft and Java versions, hardware, world, resolution, and graphics settings.</li>
+            <li>Warm up each run for at least 60 seconds after the world loads. Follow the same camera route.</li>
+            <li>Collect at least three matched pairs. Alternate which build runs first.</li>
+            <li>Choose the gameplay stream. Record the conditions you actually used before comparing.</li>
+          </ol>
+          <p class="muted">Capture requires your own Windows PresentMon Console and suitable ETW permissions. Use the synthetic example to try the report without running Minecraft.</p>
+          <button type="button" data-page="settings">Collector settings</button>
+        </article>
+      </div>
+      <article class="panel section-gap"><h2>Saved captures</h2><div id="bench-captures"></div></article>
+      <article class="panel section-gap" id="import-panel" hidden>
+        <h2>Declare test conditions</h2><p id="observations" class="muted"></p>
+        <form id="conditions-form">
+          <label>Observed gameplay stream<select id="stream" required></select></label>
+          <p class="muted">Keep shared references identical across matched runs. References are hashed locally. Use non-identifying text or a 64-character SHA-256 value.</p>
+          <div class="fields">
+            <label>Participant or build label<input name="participant" maxlength="48" required placeholder="Example: Fabric build A"></label>
+            <label>Minecraft version<input name="minecraft" maxlength="48" required value="1.21.1"></label>
+            <label>Java major version<input name="javaMajor" type="number" min="1" max="999" required value="21"></label>
+            <label>Actual warm-up (s)<input name="warmupSeconds" type="number" min="60" max="3600" required value="60"></label>
+            <label>Width<input name="width" type="number" min="320" max="16384" required value="1280"></label>
+            <label>Height<input name="height" type="number" min="320" max="16384" required value="720"></label>
+            <label>Render distance<input name="renderDistance" type="number" min="2" max="64" required value="12"></label>
+            <label>Simulation distance<input name="simulationDistance" type="number" min="2" max="64" required value="8"></label>
+            <label>FPS cap (0 is uncapped)<input name="fpsCap" type="number" min="0" max="2000" required value="0"></label>
+            <label>VSync<select name="vsync"><option value="off">Off</option><option value="on">On</option></select></label>
+            <label>Hardware reference<input name="hardware" maxlength="512" required></label>
+            <label>World reference<input name="world" maxlength="512" required></label>
+            <label>Graphics settings reference<input name="graphics" maxlength="512" required></label>
+            <label>Camera route reference<input name="route" maxlength="512" required></label>
+            <label>Build inventory reference<input name="build" maxlength="512" required></label>
+          </div>
+          <button type="submit" class="primary">Save run conditions</button>
+        </form>
+      </article>
+    </section>
+    <section id="compare" role="tabpanel" aria-labelledby="tab-compare" hidden>
+      <div class="page-title"><h1>Compare builds</h1><p>Arrange baseline and candidate runs in the same pair order. Keep the setup matched.</p></div>
+      <form id="compare-form">
+        <div class="split">
+          <article class="panel compare-group">
+            <h2>Baseline</h2>
+            <label>Add a local capture<select id="baseline-local"><option value="">Choose a saved run</option></select></label>
+            <button type="button" data-add="baseline">Add local run</button>
+            <label>Or add run JSON files<input id="baseline-files" type="file" accept=".json,application/json" multiple></label>
+            <ol class="run-list" id="baseline-list"></ol>
+          </article>
+          <article class="panel compare-group">
+            <h2>Candidate</h2>
+            <label>Add a local capture<select id="candidate-local"><option value="">Choose a saved run</option></select></label>
+            <button type="button" data-add="candidate">Add local run</button>
+            <label>Or add run JSON files<input id="candidate-files" type="file" accept=".json,application/json" multiple></label>
+            <ol class="run-list" id="candidate-list"></ol>
+          </article>
+        </div>
+        <div class="panel compare-footer">
+          <label>Data origin<select id="data-kind" required><option value="">Choose the origin</option><option value="measured">Measured game runs</option><option value="synthetic">Synthetic example or test inputs</option></select></label>
+          <button class="primary" type="submit">Compare matched runs</button>
+        </div>
+      </form>
+    </section>
+    <section id="reports" role="tabpanel" aria-labelledby="tab-reports" hidden>
+      <div class="page-title"><h1>Reports</h1><p>Review frame pacing, paired changes, and coverage before drawing conclusions.</p></div>
+      <div class="panel report-picker"><label>Saved report<select id="report-select"><option value="">Choose a report</option></select></label><div class="actions" id="exports" hidden><button type="button" data-export="json">JSON</button><button type="button" data-export="markdown">Markdown</button><button type="button" data-export="html">HTML</button><button type="button" id="remove-report" class="quiet">Remove local report</button></div></div>
+      <div id="report-content"></div>
+    </section>
+    <section id="settings" role="tabpanel" aria-labelledby="tab-settings" hidden>
+      <div class="page-title"><h1>Settings</h1><p>Set your local collector and defaults for new recordings.</p></div>
+      <article class="panel settings-panel">
+        <h2>PresentMon Console</h2>
+        <form id="settings-form">
+          <label>Collector executable (optional)<input id="collector" type="text" maxlength="1024" placeholder="Leave blank to discover a local Console"><span class="muted">If set, use an absolute path to a trusted Windows Console executable.</span></label>
+          <div class="fields"><label>Default warm-up (s)<input id="default-warmup" type="number" min="0" max="600" required></label><label>Default duration (s)<input id="default-duration" type="number" min="1" max="1800" required></label></div>
+          <div class="actions"><button class="primary" type="submit">Save settings</button><button id="check-collector" type="button">Check saved collector</button></div>
+        </form>
+        <p id="collector-status" class="muted" role="status"></p>
+      </article>
+    </section>
+  </main>
+</body>
+</html>

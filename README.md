@@ -4,6 +4,8 @@ Compare frame pacing before and after a Minecraft Java mod, modpack, or client c
 
 The tool originated in Rezeal's performance tooling. It works without the Rezeal launcher or client. Rezeal's in-game exporter is an optional input.
 
+**Prefer a graphical workspace?** Run `node runs.cjs studio` and open the printed local address. Try a synthetic recording, compare matched runs, and export reports from your browser. The Windows x64 portable build includes Node and a launcher script. The [Studio quickstart](docs/studio-quickstart.md) covers the guided workflow and the separate requirements for real capture. The command-line workflow below remains available.
+
 ## Try a comparison
 
 Use Node.js 22, 24, or 26 and run these commands from the checkout. The example needs no Minecraft installation or npm dependencies.

@@ -3,6 +3,7 @@
 ## 0.4.0 · unreleased
 
 - Add capture cancellation, timing progress, isolated trace cleanup, and checks for incomplete recordings.
+- Add a local browser workspace for capture, comparison, report exports, history, and settings. Include a synthetic recording flow for first use.
 
 ## 0.3.0 · unreleased
 
