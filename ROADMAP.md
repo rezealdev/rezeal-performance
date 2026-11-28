@@ -1,13 +1,13 @@
 # Roadmap
 
-## First public release
+## Current focus
 
-Cut a release after license and publication approval. Confirm the GitHub Actions matrix on Windows and Linux. Run the documented synthetic example from a fresh checkout and link to its report in the release notes.
+- Make the source checkout and Windows portable Studio equally easy to try. Keep the starting workflow and snapshots current with the released interface.
+- Collect usable reports from independent developers. Ask for sanitized reproductions and retain inconclusive results when the capture cannot separate software effects from measurement noise.
+- Keep the Windows/Ubuntu matrix, file hashes and bundled Node notices current at each release.
 
-## Validate with a real mod change
+## Next evidence to collect
 
-Invite interested mod maintainers to try equivalent before and after builds. Seek permission to share only de-identified reports. Record the collector version, protocol, and any failed comparisons. Fix repeatable usability or correctness defects before publishing compatibility claims.
-
-## Stabilize the comparison contract
-
-Use real feedback to decide whether to add another capture format. Preserve the existing single-pair output, document any schema changes, and add a fixture for each supported exporter. Keep capture and hardware control outside the analyzer until a maintained use case calls for them.
+- Repeat a real renderer A/A with controlled focus, graphics settings, thermal conditions and documented scene timing.
+- Verify display-change coverage before exposing a display-oriented metric. Keep submission-rate math, provenance and quality policies stable for existing reports.
+- Evaluate new exporters and platform collectors when there is a reproducible use case and a maintained data contract. Record live collector limits next to platform support.

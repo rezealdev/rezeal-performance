@@ -8,6 +8,7 @@ permissions:
 jobs:
   benchmark-gate:
     runs-on: ubuntu-latest
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
@@ -16,10 +17,14 @@ jobs:
         with:
           node-version: '24'
       - run: node examples/series.cjs demo-output
+      - run: node examples/benchmark-report.cjs demo-output/manifest.json demo-output/reports
+      - run: node runs.cjs verify-report --report demo-output/reports/comparison.json
       - run: node runs.cjs gate --manifest demo-output/manifest.json --policy examples/gate-policy.synthetic.json --out demo-output/gate.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
-          name: benchmark-gate-result
-          path: demo-output/gate.json
+          name: synthetic-benchmark-reports
+          path: |
+            demo-output/gate.json
+            demo-output/reports
           if-no-files-found: warn

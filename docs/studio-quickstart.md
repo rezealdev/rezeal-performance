@@ -1,28 +1,30 @@
-# Rezeal Performance Studio
+# Five minutes with Studio
 
-For application targets, Live Monitor and multi-candidate sessions, use the [laboratory guide](laboratory.md).
+## Open Studio
 
-## Try the workflow
+- **Windows x64 ZIP.** Extract the complete archive into a regular folder. Open `Start-Rezeal-Performance.cmd`. If your browser stays closed, open the URL shown in the terminal.
+- **Source checkout on Windows or Linux.** Install Node.js 22, 24 or 26, run `node runs.cjs studio` in the project directory, and open the printed local URL. Use `--data <directory>` for an isolated workspace.
 
-Start the portable Windows x64 build with `Start-Rezeal-Performance.cmd`, or run `node runs.cjs studio` from the source directory and open the local URL in your browser. Keep the terminal open. Ctrl+C closes the server and cancels an active recording. You can choose a separate local data directory with `--data <directory>`. Run `studio --open yes` on Windows to explicitly open the default browser.
+Keep the terminal open while using Studio. Ctrl+C closes Studio and cancels an active recording. Open the printed URL again after restarting Studio. It contains a session-specific access token, so keep the URL private.
 
-1. In **Overview**, open the synthetic example. The **Reports** tab shows three matched pairs, FPS and p99 charts, metric changes, and coverage warnings. Export JSON, Markdown, or HTML to exercise the same reporting path used by real results.
-2. In **Benchmark**, try the synthetic recording. Cancel it once, then run it to completion. Declare conditions for the saved synthetic capture. Choose the displayed stream and enter repeatable labels or hashes. The simulated result stays marked synthetic.
-3. In **Compare**, choose saved runs or imported run JSON files. Put the baseline and candidate in matching pair order. Choose the correct data origin. The engine rejects inconsistent conditions, missing coverage, and duplicate captures. Locally generated synthetic captures cannot be compared as measured runs.
-4. In **Settings**, change and save the default warm-up and duration. Set an absolute local path to a trusted PresentMon Console if automatic detection is insufficient. The explicit check reads help to verify the version and required options. It does not collect frames.
+## Try a workflow with generated data
 
-The UI uses your existing browser and a Node HTTP server bound to an ephemeral IPv4 loopback port. It serves a fixed asset list, checks the browser host and origin, and protects local API requests with a new session token. The URL is private to this session. Nothing requires an account, external fonts, a telemetry service, or an internet connection. The portable bundle includes the Node runtime independently of the GPL-licensed toolkit and requires a browser already installed.
+1. In **Overview**, choose **Open synthetic example**. Reports shows three matched pairs with throughput, slow frames and p99 frametime.
+2. Export JSON for automation, Markdown for a review comment, or self-contained HTML to inspect offline.
+3. Open **Sessions → Open synthetic session** to see two candidates compared against one baseline. Each candidate shows its quality verdict and regression gate.
+4. In **Benchmark**, choose **Try a synthetic recording**. You can cancel and retry. Complete one recording to practice selecting its stream and declaring its conditions.
 
-For packagers, `tools/package-windows.ps1` builds the ZIP from a clean commit. Provide an existing official Windows x64 Node.js v26.13.1 executable and its matching upstream LICENSE. The script verifies both hashes, checks the OpenJS Authenticode signature, and includes the runtime notices and matching application source. [Node.js distribution files](https://nodejs.org/dist/v26.13.1/)
+![Studio Benchmark form for selecting a running process, warm-up and capture duration, with synthetic recording available](studio-benchmark.png)
 
-## Run a real benchmark
+## Fix common startup and capture problems
 
-1. Install official Windows PresentMon Console separately if you permit it. Ensure you have ETW permissions and an already-running Minecraft Java client. Use **Find Minecraft processes**. Some clients hide their launch arguments and may not appear in the list.
-2. Match the Minecraft and Java versions, graphics settings, resolution, and hardware. Use the same prepared world and camera route. Decide the capture duration in advance. Warm up every run for at least 60 seconds after loading the world. Aim for at least 30 seconds and at least 3,000 valid intervals per run.
-3. Collect at least three matched pairs. Alternate testing order (baseline/candidate, candidate/baseline, baseline/candidate). Repeat interrupted or incomplete runs and keep genuine stutters.
-4. Select the recorded gameplay swap chain. The observed collector version, PID, CSV hash, and stream coverage are separate from the declared game conditions. The requested delay is not evidence of actual warm-up. Use the same non-identifying references, or the same SHA-256 fingerprints, for matched hardware, world, graphics, and route. Use different build references when comparing versions.
-5. Compare matched groups and review time coverage, variation and warnings before sharing. The app reports data from supported frame captures. CPU, GPU and memory metrics are omitted when unmeasured.
+| What you see | What to check |
+| --- | --- |
+| Missing runtime or application files | Extract the ZIP instead of launching from the archive viewer. Keep the extracted folders together. |
+| Blank page, wrong origin or unauthorized | Use the exact URL from the current terminal. Keep `127.0.0.1` and the reported port. If you use a proxy, configure a loopback exception. |
+| PresentMon not found or wrong executable | Obtain the official Windows **Console** build separately. In Settings, set its absolute path and run the collector check. The check reads help and does not record. |
+| Windows denied access to ETW | Ask the machine administrator about the local **Performance Log Users** group and the organization's capture policy. Sign out and back in if membership changes. Studio never elevates on its own. |
+| Minecraft process missing | Start the game, refresh the process list, and confirm it is a Java client. Some launchers hide the args used by the Minecraft filter. Use the application filter if you can identify the correct process. |
+| No valid rendering stream | Select the active game process and gameplay swap chain. Leave the scene rendering for the entire recording. Check the required capture coverage before repeating the run. |
 
-Raw CSVs, capture metadata, imported run conditions, settings, and generated comparisons stay in local application storage. Exported reports omit raw process IDs and file paths. Review any labels before sharing. The app never launches Minecraft, installs PresentMon, or elevates permissions. Real PresentMon and ETW acceptance is a separate test from synthetic or mocked capture validation.
-
-[PresentMon Console flags](https://github.com/GameTechDev/PresentMon/blob/v2.4.0/README-ConsoleApplication.md) · [Windows ETW permissions](https://learn.microsoft.com/windows/win32/etw/controlling-event-tracing-sessions)
+Use the [benchmark protocol](benchmark-protocol.md) for the first real measurement. [Official PresentMon Console flags](https://github.com/GameTechDev/PresentMon/blob/v2.4.0/README-ConsoleApplication.md) · [Windows ETW permissions](https://learn.microsoft.com/windows/win32/etw/controlling-event-tracing-sessions)

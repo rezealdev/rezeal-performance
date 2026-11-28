@@ -10,11 +10,13 @@ function sampleCsv(pid, tail) {
   return Buffer.from(rows.join('\n'));
 }
 
-function syntheticPairs(tails = [[25, 22], [36, 24], [31, 27]], candidateLabel = 'Mod build (after)') {
+function syntheticPairs(tails = [[25, 22], [36, 24], [31, 27]], candidateLabel = 'Mod build (after)', application) {
+  const workload = application ? { application, scenarioSha256: 'b'.repeat(64) } : {
+    minecraft: '1.20.1', javaMajor: 17, renderDistance: 12, simulationDistance: 8, worldSha256: 'b'.repeat(64),
+  };
   const conditions = {
-    minecraft: '1.20.1', javaMajor: 17, resolution: [1280, 720],
-    renderDistance: 12, simulationDistance: 8, fpsCap: 0, vsync: false, warmupSeconds: 60,
-    hardwareSha256: 'a'.repeat(64), worldSha256: 'b'.repeat(64), settingsSha256: 'c'.repeat(64),
+    ...workload, resolution: [1280, 720], fpsCap: 0, vsync: false, warmupSeconds: 60,
+    hardwareSha256: 'a'.repeat(64), settingsSha256: 'c'.repeat(64),
     replaySha256: 'e'.repeat(64),
   };
   function sample(side, index, tail) {
@@ -22,7 +24,7 @@ function syntheticPairs(tails = [[25, 22], [36, 24], [31, 27]], candidateLabel =
     return importPresentMon(sampleCsv(pid, tail), {
       processId: pid, swapchain: '0xAB', collectorVersion: '2.4.0', dataKind: 'synthetic',
       runConditions: {
-        ...conditions, participant: side ? candidateLabel : 'Mod build (before)',
+        ...conditions, participant: side ? candidateLabel : application ? 'Renderer build (before)' : 'Mod build (before)',
         buildSha256: (side ? 'f' : 'd').repeat(64),
       },
     });

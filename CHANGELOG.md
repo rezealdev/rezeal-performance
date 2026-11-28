@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.1
+
+- Add a five-minute Studio guide, current screenshots, two synthetic datasets and runnable JavaScript, TypeScript and CI integration examples.
+- Identify mismatched conditions and groups. Explain submission FPS and show which group exceeded the repeatability limit without changing any quality threshold.
+- Restrict new report observations to the documented hardware and counters. Clarify ETW permission errors.
+- Ship portable builds with a CycloneDX SBOM and an archive SHA-256 file.
+
 ## 0.5.0
 
 - Select an existing Windows graphics application by process identity or use the Minecraft Java filter. Legacy Minecraft run and series files remain readable.

@@ -10,6 +10,7 @@ jobs:
         os: [ubuntu-latest, windows-latest]
         node: ['22', '24', '26']
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
@@ -25,4 +26,7 @@ jobs:
       - run: npm run example
       - run: node examples/series.cjs demo-output
       - run: node runs.cjs gate --manifest demo-output/manifest.json --policy examples/gate-policy.synthetic.json --out demo-output/gate.json
+      - run: node examples/series.cjs renderer-demo --application
+      - run: node examples/benchmark-report.cjs renderer-demo/manifest.json renderer-demo/reports
+      - run: node runs.cjs verify-report --report renderer-demo/reports/comparison.json
       - run: npm run verify-package
