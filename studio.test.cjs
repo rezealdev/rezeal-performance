@@ -80,14 +80,19 @@ test('studio persists preferences and synthetic history and exports all three re
   assert.equal((await second.request('report?id=' + report.id)).status, 404);
 });
 
-test('studio fails unmatched captures and treats HTML-looking labels as invalid', async (t) => {
-  const app = await fixture(t);
-  const pairs = syntheticPairs();
-  const input = {
+function comparisonInput(pairs) {
+  return {
     dataKind: 'synthetic', baseline: pairs.map((pair) => ({ run: pair.baseline })),
     candidate: pairs.map((pair) => ({ run: pair.candidate })),
   };
-  assert.equal((await app.request('compare', input)).status, 200);
+}
+
+test('studio fails unmatched captures and treats HTML-looking labels as invalid', async (t) => {
+  const app = await fixture(t);
+  const pairs = syntheticPairs();
+  const input = comparisonInput(pairs);
+  const matched = await app.request('compare', input);
+  assert.equal(matched.status, 200, 'Comparison response: ' + JSON.stringify(matched.body));
   pairs[1].candidate.conditions.resolution = [640, 480];
   const mismatch = await app.request('compare', input);
   assert.equal(mismatch.status, 400);
@@ -97,6 +102,29 @@ test('studio fails unmatched captures and treats HTML-looking labels as invalid'
   const injected = await app.request('compare', input);
   assert.equal(injected.status, 400);
   assert.match(injected.body.error, /participant label/);
+});
+
+test('studio distinguishes report storage failure from invalid comparison input', async (t) => {
+  const app = await fixture(t);
+  const input = comparisonInput(syntheticPairs());
+  const reports = path.join(app.directory, 'reports');
+  fs.rmdirSync(reports);
+  fs.writeFileSync(reports, 'blocked report directory');
+
+  const blocked = await app.request('compare', input);
+  assert.equal(blocked.status, 500, 'Comparison response: ' + JSON.stringify(blocked.body));
+  assert.deepEqual(blocked.body, {
+    error: 'A local file could not be read or written. Check its size and permissions.',
+  });
+  assert.equal(fs.readFileSync(reports, 'utf8'), 'blocked report directory');
+
+  fs.unlinkSync(reports);
+  fs.mkdirSync(reports);
+  const recovered = await app.request('compare', input);
+  assert.equal(recovered.status, 200, 'Comparison response: ' + JSON.stringify(recovered.body));
+  const state = await app.request('state');
+  assert.equal(state.status, 200);
+  assert.deepEqual(state.body.reports.map((report) => report.id), [recovered.body.id]);
 });
 
 async function waitJob(app, id, acceptable) {

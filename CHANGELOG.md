@@ -1,6 +1,11 @@
 # Changelog
 
-## 0.4.0 · unreleased
+## 0.4.1
+
+- Return a server error when Studio cannot read or write local storage. Invalid comparison inputs still return a client error.
+- Include the comparison response body in failed Studio test assertions and cover report storage failure and recovery.
+
+## 0.4.0
 
 - Add capture cancellation, timing progress, isolated trace cleanup, and checks for incomplete recordings.
 - Add a local browser workspace for capture, comparison, report exports, history, and settings. Include a synthetic recording flow for first use.

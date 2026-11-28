@@ -1,6 +1,6 @@
 {
   "name": "rezeal-performance",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Local comparison of matched Minecraft client frame captures",
   "license": "GPL-3.0-only",
   "private": true,

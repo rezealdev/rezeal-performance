@@ -25,7 +25,8 @@ if ($LASTEXITCODE) { throw 'Could not inspect the source repository.' }
 $commit = git -C $project rev-parse HEAD
 if ($LASTEXITCODE) { throw 'Could not resolve source revision.' }
 $package = Get-Content -LiteralPath (Join-Path $project 'package.json') -Raw | ConvertFrom-Json
-if ($package.version -ne '0.4.0' -or $package.license -ne 'GPL-3.0-only') { throw 'Unexpected release metadata.' }
+if ($package.version -cnotmatch '^\d+\.\d+\.\d+$' -or $package.license -ne 'GPL-3.0-only') { throw 'Unexpected release metadata.' }
+$version = $package.version
 
 $stage = Join-Path $destination 'Rezeal-Performance'
 $app = Join-Path $stage 'app'
@@ -58,7 +59,7 @@ git -C $project archive --format=zip --prefix=Rezeal-Performance-Source/ "--outp
 if ($LASTEXITCODE) { throw 'Could not include the corresponding source archive.' }
 
 @(
-    'Rezeal Performance 0.4.0 / Windows x64'
+    "Rezeal Performance $version / Windows x64"
     'Extract the zip and open Start-Rezeal-Performance.cmd. The program opens your browser to a private loopback address.'
     'Start in Overview with Open synthetic example. Keep the terminal open. Ctrl+C closes the workspace.'
     'The GUI requires a browser already installed. Live capture requires a separately obtained PresentMon Console.'
@@ -72,6 +73,6 @@ if ($LASTEXITCODE) { throw 'Could not include the corresponding source archive.'
 Get-ChildItem -LiteralPath $stage -File -Recurse | ForEach-Object {
     [pscustomobject]@{path=[IO.Path]::GetRelativePath($stage,$_.FullName).Replace('\','/');sha256=(Get-FileHash -LiteralPath $_.FullName).Hash.ToLowerInvariant()}
 } | Sort-Object path | ConvertTo-Json -Depth 3 | Set-Content -LiteralPath (Join-Path $stage 'SHA256.json') -Encoding utf8
-$portable = Join-Path $destination 'rezeal-performance-v0.4.0-windows-x64.zip'
+$portable = Join-Path $destination "rezeal-performance-v$version-windows-x64.zip"
 Compress-Archive -LiteralPath $stage -DestinationPath $portable -CompressionLevel Optimal
 Get-FileHash -LiteralPath $portable -Algorithm SHA256

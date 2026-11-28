@@ -75,7 +75,7 @@ function checkToken(actual, token) {
 }
 
 function reportError(error) {
-  if (error.code) return { status: 400, message: 'A local file could not be read or written. Check its size and permissions.' };
+  if (error.code) return { status: 500, message: 'A local file could not be read or written. Check its size and permissions.' };
   if (error instanceof SyntaxError) return { status: 400, message: 'A local record contains invalid JSON.' };
   return { status: error.status ?? 400, message: error.message };
 }
