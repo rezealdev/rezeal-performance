@@ -81,6 +81,45 @@ function presentMonStreams(bytes, processId) {
  return Array.from(streams, ([swapchain, rows]) => ({swapchain, rows}));
 }
 
+function frameInterval(raw, first) {
+ const text = raw.trim();
+ if (first && (/^[+-]?(?:0+(?:\.0*)?|\.0+)(?:e[+-]?\d+)?$/i.test(text) || text==='NA')) return null;
+ const value = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(text) ? Number(text) : NaN;
+ if (!(Number.isFinite(value) && value>0)) throw Error('Invalid selected interval; capture rejected without discarding stutter');
+ return value;
+}
+
+function captureCoverage(bytes, processId) {
+ const { rows, width, indices: [pidColumn, chainColumn, frameColumn] } = presentMonCsv(bytes);
+ const streams = new Map();
+ for (const row of rows) {
+  need(row.length===width,'CSV column count changed');
+  if (row[pidColumn]!==String(processId)) continue;
+  const swapchain = row[chainColumn].toLowerCase();
+  if (!/^0x[0-9a-f]+$/.test(swapchain)) continue;
+  if (!streams.has(swapchain)) {
+   need(streams.size<256,'Too many streams in one capture');
+   streams.set(swapchain, { swapchain, samples:0, measuredMs:0, visited:false, invalid:false });
+  }
+  const stream = streams.get(swapchain);
+  if (stream.invalid) continue;
+  try {
+   const interval = frameInterval(row[frameColumn], !stream.visited);
+   if (interval!==null) {
+    stream.samples++;
+    stream.measuredMs+=interval;
+    if (!Number.isFinite(stream.measuredMs)) stream.invalid=true;
+   }
+  } catch {
+   stream.invalid = true;
+  }
+  stream.visited = true;
+ }
+ return [...streams.values()]
+  .filter(({invalid,samples})=>!invalid&&samples>0)
+  .map(({swapchain,samples,measuredMs})=>({swapchain,samples,measuredMs}));
+}
+
 function importPresentMon(bytes,{processId,swapchain,collectorVersion,runConditions}){
  need(Buffer.isBuffer(bytes)&&bytes.length<=LIMIT,'Input must be a CSV Buffer of at most 32 MiB');
  need(/^[1-9][0-9]*$/.test(String(processId))&&typeof swapchain==='string'&&/^0x[0-9a-f]+$/i.test(swapchain),'Select exactly one process and swapchain');
@@ -88,11 +127,9 @@ function importPresentMon(bytes,{processId,swapchain,collectorVersion,runConditi
  const { rows, width, indices } = presentMonCsv(bytes);
  const intervals=[];let anchors=0,selected=0;
  for(const row of rows){need(row.length===width,'CSV column count changed');if(row[indices[0]]!==String(processId)||row[indices[1]].toLowerCase()!==swapchain.toLowerCase())continue;
-  const raw=row[indices[2]].trim();
-  const value=/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(raw)?Number(raw):NaN;
-  selected++;
-  if(selected===1&&(/^[+-]?(?:0+(?:\.0*)?|\.0+)(?:e[+-]?\d+)?$/i.test(raw)||raw==='NA')){anchors++;continue;}
-  need(Number.isFinite(value)&&value>0,'Invalid selected interval; capture rejected without discarding stutter');intervals.push(value);
+  const interval = frameInterval(row[indices[2]], selected++===0);
+  if (interval===null) anchors++;
+  else intervals.push(interval);
  }
  need(intervals.length>0,'No intervals for selected process/swapchain');
  const declared = conditions(runConditions);
@@ -231,7 +268,7 @@ function cli([command, ...args]) {
  else if(command==='qualify-core')result=qualifyCore(JSON.parse(read(o['--report'],16384)),JSON.parse(read(o['--conditions'],16384)));
  else result=compare(JSON.parse(read(o['--a'],65536)),JSON.parse(read(o['--b'],65536)));write(o['--out'],result);return result.type;
 }
-module.exports={csv,stats,conditions,importPresentMon,qualifyCore,validate,compare,cli,presentMonStreams,read,FRAME_BOUNDS};
+module.exports={csv,stats,conditions,importPresentMon,qualifyCore,validate,compare,cli,presentMonStreams,captureCoverage,read,FRAME_BOUNDS};
 if(require.main===module){
  (async () => {
   const result = await cli(process.argv.slice(2));

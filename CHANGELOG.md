@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.0 · unreleased
+
+- Add capture cancellation, timing progress, isolated trace cleanup, and checks for incomplete recordings.
+
 ## 0.3.0 · unreleased
 
 - Detect an installed Windows PresentMon Console, list likely Minecraft Java processes, and record one selected process with explicit timing.

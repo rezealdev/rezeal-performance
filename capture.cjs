@@ -4,12 +4,13 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
 const { spawn, spawnSync } = require('node:child_process');
-const { presentMonStreams, read } = require('./runs.cjs');
+const { captureCoverage, read } = require('./runs.cjs');
 
 const CONSOLE_NAME = /^presentmon(?:[-_.][a-z0-9][a-z0-9._-]*)?\.exe$/i;
 const OPTIONS = [
   '--process_id', '--delay', '--timed', '--terminate_after_timed', '--terminate_on_proc_exit',
   '--output_file', '--v1_metrics', '--no_track_input', '--no_console_stats', '--session_name',
+  '--terminate_existing_session',
 ];
 const PROCESS_QUERY = String.raw`
 $ErrorActionPreference = 'Stop'
@@ -150,23 +151,54 @@ function captureArguments(pid, warmup, duration, outputFile, session) {
   ];
 }
 
-function runCollector(executable, args, timeoutMs) {
+function stopTrace(executable, session) {
+  if (!/^rezeal-[a-f0-9-]{36}$/.test(session)) return false;
+  const result = spawnSync(executable, ['--session_name', session, '--terminate_existing_session'], {
+    cwd: path.dirname(executable), windowsHide: true, stdio: 'ignore', timeout: 5000,
+  });
+  return !result.error && result.status === 0;
+}
+
+function runCollector(executable, args, timeoutMs, control = {}, dependencies = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(executable, args, { cwd: path.dirname(executable), windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+    if (control.signal?.aborted) {
+      reject(Error('PresentMon recording was cancelled.'));
+      return;
+    }
+    const child = (dependencies.spawn ?? spawn)(executable, args, {
+      cwd: path.dirname(executable), windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'],
+    });
     let diagnostics = '';
-    let interrupted = false;
-    const stop = () => {
-      interrupted = true;
+    let interruption;
+    const stop = (reason) => {
+      if (interruption) return;
+      interruption = reason;
       child.kill();
     };
-    const timer = setTimeout(stop, timeoutMs);
-    process.once('SIGINT', stop);
+    const cancel = () => stop('cancelled');
+    const timer = setTimeout(() => stop('timed out'), timeoutMs);
+    const started = performance.now();
+    let ticker;
+    if (control.onProgress) {
+      const update = () => {
+        const elapsed = (performance.now() - started) / 1000;
+        const phase = elapsed < control.warmup ? 'warmup'
+          : elapsed < control.warmup + control.duration ? 'recording' : 'finishing';
+        control.onProgress({ phase, elapsedSeconds: Math.floor(elapsed) });
+      };
+      update();
+      ticker = setInterval(update, 500);
+    }
+    process.once('SIGINT', cancel);
+    control.signal?.addEventListener('abort', cancel, { once: true });
     child.stderr.on('data', (data) => {
       if (diagnostics.length < 4096) diagnostics += data.toString().slice(0, 4096 - diagnostics.length);
     });
     const cleanup = () => {
       clearTimeout(timer);
-      process.removeListener('SIGINT', stop);
+      clearInterval(ticker);
+      process.removeListener('SIGINT', cancel);
+      control.signal?.removeEventListener('abort', cancel);
     };
     child.once('error', () => {
       cleanup();
@@ -174,11 +206,17 @@ function runCollector(executable, args, timeoutMs) {
     });
     child.once('close', (code) => {
       cleanup();
-      if (interrupted) reject(Error('PresentMon recording was cancelled or exceeded its time limit.'));
-      else if (code !== 0) {
+      if (interruption || code !== 0) {
+        const session = args[args.indexOf('--session_name') + 1];
+        const cleaned = (dependencies.stopTrace ?? stopTrace)(executable, session);
+        const cleanupHint = cleaned ? '' : ' The collector did not confirm cleanup of its isolated trace session.';
+        if (interruption) {
+          reject(Error('PresentMon recording was ' + interruption + '.' + cleanupHint));
+          return;
+        }
         const hint = /(?:denied|privilege|administrator|0x80070005)/i.test(diagnostics)
           ? ' Windows denied access to the capture session. Review local ETW permissions.' : ' Check that the target is rendering and the collector can start a trace session.';
-        reject(Error('PresentMon failed (exit ' + code + ').' + hint));
+        reject(Error('PresentMon failed (exit ' + code + ').' + hint + cleanupHint));
       } else resolve();
     });
   });
@@ -188,6 +226,7 @@ async function capture(options, dependencies = {}) {
   const pid = boundedInteger(options.pid, 1, 4294967295, 'Process ID');
   const warmup = boundedInteger(options.warmup, 0, 600, 'Warm-up seconds');
   const duration = boundedInteger(options.duration, 1, 1800, 'Capture seconds');
+  if (options.signal?.aborted) throw Error('PresentMon recording was cancelled.');
   const console = (dependencies.detect ?? detectConsole)(options.presentmon);
   const findProcess = dependencies.processes ?? windowsProcesses;
   const begin = findProcess().find((process) => process.pid === pid);
@@ -200,12 +239,18 @@ async function capture(options, dependencies = {}) {
   const session = 'rezeal-' + randomUUID();
   try {
     const args = captureArguments(pid, warmup, duration, captureFile, session);
-    await (dependencies.run ?? runCollector)(console.executable, args, (warmup + duration + 30) * 1000);
+    await (dependencies.run ?? runCollector)(console.executable, args, (warmup + duration + 30) * 1000, {
+      signal: options.signal, onProgress: options.onProgress, warmup, duration,
+    });
+    if (options.signal?.aborted) throw Error('PresentMon recording was cancelled.');
     const end = findProcess().find((process) => process.pid === pid);
     if (end?.identity !== begin.identity) throw Error('The target exited or its PID was reused during capture.');
     const bytes = read(captureFile);
-    const streams = presentMonStreams(bytes, pid);
-    if (!streams.some(({ rows }) => rows > 1)) throw Error('No recorded frame intervals for the selected PID.');
+    const streams = captureCoverage(bytes, pid);
+    if (!streams.length) throw Error('No valid frame intervals for the selected PID.');
+    if (!streams.some(({ measuredMs }) => measuredMs >= duration * 800)) {
+      throw Error('Capture is incomplete. No valid stream covers at least 80% of the requested recording.');
+    }
     const metadata = {
       schema: 1, type: 'rezeal-presentmon-capture',
       observed: { processId: pid, processEvidence: begin.evidence, collectorVersion: console.version, csvSha256: createHash('sha256').update(bytes).digest('hex') },
@@ -220,4 +265,4 @@ async function capture(options, dependencies = {}) {
   }
 }
 
-module.exports = { detectConsole, inspectConsole, listMinecraft, boundedInteger, captureArguments, capture, isConsole };
+module.exports = { detectConsole, inspectConsole, listMinecraft, boundedInteger, captureArguments, capture, isConsole, runCollector };

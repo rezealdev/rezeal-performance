@@ -5,12 +5,13 @@ const fs = require('node:fs');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
-const { capture, inspectConsole, captureArguments, isConsole } = require('./capture.cjs');
+const { EventEmitter } = require('node:events');
+const { capture, inspectConsole, captureArguments, isConsole, runCollector } = require('./capture.cjs');
 const { presentMonStreams, cli } = require('./runs.cjs');
 
 const consolePath = path.resolve('PresentMon-2.4.0.exe');
 const args = captureArguments(42, 60, 45, 'a file.csv', 'rezeal-local-test');
-const help = 'PresentMon 2.4.0\n' + args.filter((arg) => arg.startsWith('--')).join('\n');
+const help = 'PresentMon 2.4.0\n' + args.filter((arg) => arg.startsWith('--')).join('\n') + '\n--terminate_existing_session';
 const csv = 'ProcessID,SwapChainAddress,MsBetweenPresents\n42,0xAA,0\n42,0xAA,10\n7,0xCC,70\n';
 
 test('discovery rejects the GUI executable without running it', (t) => {
@@ -56,6 +57,7 @@ test('capture publishes observed metadata only after a successful, unchanged tar
   const root = fs.mkdtempSync(path.join(tmpdir(), 'rezeal-capture-test-'));
   const out = path.join(root, 'capture result');
   const failed = path.join(root, 'changed target');
+  const short = path.join(root, 'short capture');
   const target = { pid: 42, identity: 'private-creation-fixture', evidence: 'minecraft-main' };
   const deps = {
     detect: () => ({ executable: consolePath, version: '2.4.0' }),
@@ -64,7 +66,7 @@ test('capture publishes observed metadata only after a successful, unchanged tar
       assert.equal(executable, consolePath);
       assert.match(plan[plan.indexOf('--session_name') + 1], /^rezeal-[a-f0-9-]{36}$/);
       assert.equal(timeout, 135000);
-      fs.writeFileSync(plan.at(-1), csv);
+      fs.writeFileSync(plan.at(-1), csv + '42,0xAA,10\n'.repeat(4500));
     },
   };
   const options = { pid: '42', warmup: '60', duration: '45', out };
@@ -83,12 +85,32 @@ test('capture publishes observed metadata only after a successful, unchanged tar
       ...deps, processes: () => [{ ...target, identity: ++query === 1 ? 'first' : 'reused' }],
     }), /PID was reused/);
     assert.equal(fs.existsSync(path.join(failed, 'capture.json')), false);
+    await assert.rejects(capture({ ...options, out: short }, {
+      ...deps, run: async (_, plan) => fs.writeFileSync(plan.at(-1), csv),
+    }), /incomplete/);
+    assert.equal(fs.existsSync(path.join(short, 'capture.json')), false);
     await assert.rejects(capture({ ...options, pid: '42;whoami' }, deps), /Process ID/);
   } finally {
-    for (const dir of [out, failed]) {
+    for (const dir of [out, failed, short]) {
       for (const name of ['capture.csv', 'capture.json']) fs.rmSync(path.join(dir, name), { force: true });
       if (fs.existsSync(dir)) fs.rmdirSync(dir);
     }
     fs.rmdirSync(root);
   }
+});
+
+test('aborting the collector stops only its named trace and reports the cancellation', async () => {
+  const controller = new AbortController();
+  const child = new EventEmitter();
+  child.stderr = new EventEmitter();
+  child.kill = () => queueMicrotask(() => child.emit('close', 1));
+  const stopped = [];
+  const progress = [];
+  const pending = runCollector(consolePath, args, 1000, {
+    signal: controller.signal, warmup: 60, duration: 45, onProgress: (event) => progress.push(event),
+  }, { spawn: () => child, stopTrace: (_, session) => { stopped.push(session); return true; } });
+  controller.abort();
+  await assert.rejects(pending, /cancelled/);
+  assert.deepEqual(stopped, ['rezeal-local-test']);
+  assert.equal(progress[0].phase, 'warmup');
 });
