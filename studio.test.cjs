@@ -93,6 +93,22 @@ test('studio fails unmatched captures and treats HTML-looking labels as invalid'
   const input = comparisonInput(pairs);
   const matched = await app.request('compare', input);
   assert.equal(matched.status, 200, 'Comparison response: ' + JSON.stringify(matched.body));
+  const first = matched.body.series.pairs[0];
+  // 48 intervals at 110 ms, 199 at the run's tail value, and 9,753 at 10 ms.
+  for (const [side, column, tail] of [['baseline', 'a', 25n], ['candidate', 'b', 22n]]) {
+    const total = 48n * 110n + 199n * tail + 9753n * 10n;
+    const expected = Number(10000n * 1000n) / Number(total);
+    const frames = pairs[0][side].frames;
+    assert.deepEqual(JSON.parse(JSON.stringify(frames)), frames);
+    assert.deepEqual(first[side], { samples: 10000, measuredMs: Number(total) });
+    assert.equal(first.metrics.averageFps[column], expected);
+    const low1Reference = 100000 / Number(48n * 110n + 52n * tail);
+    assert.ok(Math.abs(first.metrics.low1Fps[column] - low1Reference) <= low1Reference * Number.EPSILON * 2);
+    assert.equal(first.metrics.low01Fps[column], 1000 / 110);
+    assert.equal(first.metrics.p50Ms[column], 10);
+    assert.equal(first.metrics.p95Ms[column], 10);
+    assert.equal(first.metrics.p99Ms[column], Number(tail));
+  }
   pairs[1].candidate.conditions.resolution = [640, 480];
   const mismatch = await app.request('compare', input);
   assert.equal(mismatch.status, 400);

@@ -2,6 +2,7 @@
 
 ## 0.4.1
 
+- Use the same mean FPS equation for import and validation. Keep the tolerance relative even at very low rates and include the six numeric inputs and results in a rejected frame summary.
 - Return a server error when Studio cannot read or write local storage. Invalid comparison inputs still return a client error.
 - Include the comparison response body in failed Studio test assertions and cover report storage failure and recovery.
 

@@ -6,6 +6,25 @@ const bytes=()=>Buffer.from('Application,ProcessID,SwapChainAddress,MsBetweenPre
 const run=()=>importPresentMon(bytes(),{processId:42,swapchain:'0xabc',collectorVersion:'2.4.0',runConditions:c()});
 test('explicit process/swapchain, quoted CSV, anchors, stats and nullable unmeasured metrics',()=>{const r=run();a.equal(r.frames.samples,3000);a.equal(r.frames.averageFps,100);a.equal(r.frames.low1Fps,100);a.equal(r.frames.p99Ms,10);a.equal(r.session.excludedInitialAnchor,1);a.equal(r.comparisonReady,true);a.equal(r.heapAtExport,null);a.equal(r.worldLoadMs,null);a.ok(!JSON.stringify(r).includes('java.exe'));});
 test('stutter is retained and 1% low is mean of slowest intervals',()=>{const s=stats([...Array(99).fill(10),1000]);a.equal(s.low1Fps,1);a.equal(s.p99Ms,10);a.equal(s.stuttersOver100Ms,1);a.equal(stats([10]).low1Fps,null);});
+test('mean FPS validation keeps relative precision for both normal and very low frame rates', () => {
+ const normal = run();
+ const rounded = structuredClone(normal);
+ rounded.frames.averageFps += 0.00005;
+ a.doesNotThrow(() => compare(normal, rounded));
+ rounded.frames.averageFps += 0.0002;
+ a.throws(() => compare(normal, rounded), /Mean FPS is inconsistent/);
+
+ const intervals = Array(3000).fill('42,0xabc,1000000000000');
+ const slow = importPresentMon(Buffer.from('ProcessID,SwapChainAddress,MsBetweenPresents\n' + intervals.join('\n')), {
+  processId: 42, swapchain: '0xabc', collectorVersion: '2.4.0', runConditions: c(),
+ });
+ a.equal(slow.frames.measuredMs, 3e15);
+ a.equal(slow.frames.averageFps, 1e-9);
+ a.doesNotThrow(() => compare(slow, JSON.parse(JSON.stringify(slow))));
+ const manipulated = structuredClone(slow);
+ manipulated.frames.averageFps *= 2;
+ a.throws(() => compare(slow, manipulated), /averageFps=2e-9, samples=3000, measuredMs=3000000000000000, expectedFps=1e-9, absoluteDifference=1e-9, tolerance=/);
+});
 test('malformed, missing, duplicate and invalid selected intervals fail closed',()=>{for(const s of ['a,b\n"broken','a,a\n1,2','ProcessID,SwapChainAddress,FPS\n42,0xabc,100','ProcessID,SwapChainAddress,MsBetweenPresents\n42,0xabc,10\n42,0xabc,0','ProcessID,SwapChainAddress,MsBetweenPresents\n42,0xabc,10\n42,0xabc,NaN','ProcessID,SwapChainAddress,MsBetweenPresents\n42,0xabc,'])a.throws(()=>importPresentMon(Buffer.from(s),{processId:42,swapchain:'0xabc',collectorVersion:'2.4.0',runConditions:c()}));a.throws(()=>csv('a,b\n"x"bad,2'));});
 test('unmatched conditions, timing, collectors and insufficient coverage cannot be compared',()=>{const x=run(),y=run();y.conditions.participant='rezeal';a.equal(compare(x,y).metrics.averageFps.difference,0);y.conditions.resolution=[1600,900];a.throws(()=>compare(x,y),/resolution/);y.conditions=x.conditions;y.collector.version='2.3.0';a.throws(()=>compare(x,y),/collector/);y.collector=x.collector;y.session.excludedGaps=1;a.throws(()=>compare(x,y),/Unqualified/);y.session.excludedGaps=0;y.frames.samples=1;a.throws(()=>compare(x,y));});
 test('condition privacy allowlist rejects identifiers and invented test setup',()=>{a.throws(()=>conditions({...c(),player:'private'}));a.throws(()=>conditions({...c(),worldSha256:'my world'}));a.throws(()=>conditions({...c(),warmupSeconds:0}));});

@@ -35,11 +35,26 @@ function conditions(c){
  need(Number.isSafeInteger(c.fpsCap)&&c.fpsCap>=0&&c.fpsCap<=2000&&typeof c.vsync==='boolean','Invalid frame limit');
  need(Number.isFinite(c.warmupSeconds)&&c.warmupSeconds>=60&&c.warmupSeconds<=3600,'At least 60 seconds warmup required');return structuredClone(c);
 }
+function meanFps(samples, measuredMs) {
+ return 1000 * samples / measuredMs;
+}
+
+function validateMeanFps({ averageFps, samples, measuredMs }) {
+ const expectedFps = meanFps(samples, measuredMs);
+ const absoluteDifference = Math.abs(averageFps - expectedFps);
+ // A fixed absolute floor would allow arbitrary relative error at very low FPS.
+ const tolerance = Math.min(averageFps, expectedFps) * 1e-6;
+ if (Number.isFinite(expectedFps) && expectedFps > 0 && absoluteDifference <= tolerance) return;
+ const diagnostics = { averageFps, samples, measuredMs, expectedFps, absoluteDifference, tolerance };
+ const values = Object.entries(diagnostics).map(([key, value]) => key + '=' + value);
+ throw Error('Mean FPS is inconsistent with sample coverage (' + values.join(', ') + ')');
+}
+
 function stats(intervals){
  need(intervals.length>0&&intervals.every(n=>Number.isFinite(n)&&n>0),'Invalid frame intervals');
  const sorted=[...intervals].sort((a,b)=>a-b),sum=intervals.reduce((a,b)=>a+b,0),n=sorted.length,q=p=>sorted[Math.ceil(p*n)-1];
  need(Number.isFinite(sum)&&sum>0,'Invalid aggregate coverage');
- const averageFps=1000*n/sum;
+ const averageFps=meanFps(n,sum);
  need(Number.isFinite(averageFps)&&averageFps>0,'Invalid aggregate frame rate');
  const lowFps = (fraction) => {
   if (n < Math.round(1 / fraction) || sum < 1000) return null;
@@ -160,7 +175,7 @@ function validate(r){
    &&bins.reduce((sum,n)=>sum+n,0)===f.samples&&bins.at(-1)===f.stuttersOver100Ms
    &&bins.at(-1)+bins.at(-2)===f.stuttersOver50Ms,'Invalid frametime histogram');
  }
- need(Math.abs(f.averageFps-1000*f.samples/f.measuredMs)<=Math.max(1e-6,f.averageFps*1e-6),'Mean FPS is inconsistent with sample coverage');
+ validateMeanFps(f);
  fields(r.session,['wallMs','excludedGaps','stopReason'],['excludedInitialAnchor']);need(Number.isSafeInteger(r.session.excludedGaps)&&r.session.excludedGaps>=0,'Invalid session');
  const nullable=n=>n===null||Number.isFinite(n)&&n>=0;
  need(nullable(r.worldLoadMs)&&nullable(r.session.wallMs)&&['MANUAL','CAPACITY','DURATION','WORLD_CHANGE','EXTERNAL_CAPTURE'].includes(r.session.stopReason),'Invalid session measurement');
