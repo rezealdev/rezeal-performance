@@ -66,10 +66,13 @@ test('PresentMon 2.4.0 headers work across stream selection, coverage and CLI im
   const legacy = Buffer.from(bytes.toString().replace('msBetweenPresents', 'MsBetweenPresents'));
   assert.deepEqual(readFrames(legacy, selection), summary);
   assert.equal(summary.anchors, 0);
-  for (const duplicate of ['MsBetweenPresents', 'processid', 'MSGPUACTIVE']) {
-    const invalid = Buffer.from(bytes.toString().replace('\n', ',' + duplicate + '\n'));
-    for (const parse of [b => presentMonStreams(b, 42), b => captureCoverage(b, 42), b => readFrames(b, selection)]) {
-      assert.throws(() => parse(invalid), /Duplicate CSV column/);
+  for (const newline of ['\n', '\r\n']) {
+    const lines = bytes.toString().split(/\r?\n/);
+    for (const duplicate of ['MsBetweenPresents', 'processid', 'MSGPUACTIVE']) {
+      const invalid = Buffer.from([lines[0] + ',' + duplicate, ...lines.slice(1)].join(newline));
+      for (const parse of [b => presentMonStreams(b, 42), b => captureCoverage(b, 42), b => readFrames(b, selection)]) {
+        assert.throws(() => parse(invalid), /Duplicate CSV column/);
+      }
     }
   }
   const directory = fs.mkdtempSync(path.join(tmpdir(), 'rezeal-csv-import-'));
