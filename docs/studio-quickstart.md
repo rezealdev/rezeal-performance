@@ -11,6 +11,8 @@ Start the portable Windows x64 build with `Start-Rezeal-Performance.cmd`, or run
 
 The UI uses your existing browser and a Node HTTP server bound to an ephemeral IPv4 loopback port. It serves a fixed asset list, checks the browser host and origin, and protects local API requests with a new session token. The URL is private to this session. Nothing requires an account, external fonts, a telemetry service, or an internet connection. The portable bundle includes the Node runtime independently of the GPL-licensed toolkit and requires a browser already installed.
 
+For packagers, `tools/package-windows.ps1` builds the ZIP from a clean commit. Provide an existing official Windows x64 Node.js v26.13.1 executable and its matching upstream LICENSE. The script verifies both hashes, checks the OpenJS Authenticode signature, and includes the runtime notices and matching application source. [Node.js distribution files](https://nodejs.org/dist/v26.13.1/)
+
 ## Run a real benchmark
 
 1. Install official Windows PresentMon Console separately if you permit it. Ensure you have ETW permissions and an already-running Minecraft Java client. Use **Find Minecraft processes**. Some clients hide their launch arguments and may not appear in the list.

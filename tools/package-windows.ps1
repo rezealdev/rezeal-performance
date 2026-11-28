@@ -1,0 +1,77 @@
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string] $NodeExe,
+    [Parameter(Mandatory)][string] $NodeLicense,
+    [Parameter(Mandatory)][string] $OutputDirectory
+)
+
+$ErrorActionPreference = 'Stop'
+$project = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
+$destination = [IO.Path]::GetFullPath($OutputDirectory)
+$nodePath = (Resolve-Path -LiteralPath $NodeExe).Path
+$licensePath = (Resolve-Path -LiteralPath $NodeLicense).Path
+$nodeHash = 'f5109dc868ec38703ad8f305e0aceece717cb60d4889873f434017af4e96cccb'
+$licenseHash = '8e603aa87c70d36e497004f0dec63111511cb61b7d65ace12e10ea791599286c'
+if (Test-Path -LiteralPath $destination) { throw 'Choose a new output directory.' }
+if ((Get-FileHash -LiteralPath $nodePath).Hash -ine $nodeHash) { throw 'Expected the official Windows x64 Node.js v26.13.1 executable.' }
+if ((Get-FileHash -LiteralPath $licensePath).Hash -ine $licenseHash) { throw 'Expected the matching upstream Node.js LICENSE file.' }
+$signature = Get-AuthenticodeSignature -LiteralPath $nodePath
+if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'CN=OpenJS Foundation') {
+    throw 'The executable did not pass the OpenJS Authenticode check.'
+}
+
+if (git -C $project status --porcelain) { throw 'Package a clean committed source tree.' }
+if ($LASTEXITCODE) { throw 'Could not inspect the source repository.' }
+$commit = git -C $project rev-parse HEAD
+if ($LASTEXITCODE) { throw 'Could not resolve source revision.' }
+$package = Get-Content -LiteralPath (Join-Path $project 'package.json') -Raw | ConvertFrom-Json
+if ($package.version -ne '0.4.0' -or $package.license -ne 'GPL-3.0-only') { throw 'Unexpected release metadata.' }
+
+$stage = Join-Path $destination 'Rezeal-Performance'
+$app = Join-Path $stage 'app'
+$runtime = Join-Path $stage 'runtime'
+$null = New-Item -ItemType Directory -Path $app,$runtime
+$files = @(
+    'LICENSE','README.md','package.json','api.cjs','capture.cjs','gate.cjs','index.d.cts',
+    'reports.cjs','runs.cjs','series.cjs','wizard.cjs',
+    'studio/app.js','studio/demo.cjs','studio/index.html','studio/server.cjs','studio/storage.cjs','studio/style.css',
+    'docs/studio-quickstart.md','docs/synthetic-report.png','CONTRIBUTING.md','CODE_OF_CONDUCT.md',
+    'ROADMAP.md','CHANGELOG.md','SECURITY.md','examples/conditions.example.json','examples/series.cjs',
+    'examples/gate-policy.json','examples/gate-policy.synthetic.json','examples/github-actions-regression.yml'
+)
+foreach ($file in $files) {
+    $candidate = Get-Item -LiteralPath (Join-Path $project $file)
+    if ($candidate.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Unexpected linked source: $file" }
+    $localBlob = git -C $project hash-object --no-filters -- $candidate.FullName
+    $commitBlob = git -C $project rev-parse ("HEAD:" + $file)
+    if ($LASTEXITCODE -or $localBlob -ne $commitBlob) { throw "Source does not match HEAD: $file" }
+    $target = Join-Path $app $file
+    $null = New-Item -ItemType Directory -Path (Split-Path $target) -Force
+    Copy-Item -LiteralPath $candidate.FullName -Destination $target
+}
+Copy-Item -LiteralPath $nodePath -Destination (Join-Path $runtime 'node.exe')
+Copy-Item -LiteralPath $licensePath -Destination (Join-Path $runtime 'LICENSE.txt')
+Copy-Item -LiteralPath (Join-Path $project 'distribution/Start-Rezeal-Performance.cmd') -Destination $stage
+
+$sourceZip = Join-Path $stage 'Rezeal-Performance-Source.zip'
+git -C $project archive --format=zip --prefix=Rezeal-Performance-Source/ "--output=$sourceZip" $commit
+if ($LASTEXITCODE) { throw 'Could not include the corresponding source archive.' }
+
+@(
+    'Rezeal Performance 0.4.0 / Windows x64'
+    'Extract the zip and open Start-Rezeal-Performance.cmd. The program opens your browser to a private loopback address.'
+    'Start in Overview with Open synthetic example. Keep the terminal open. Ctrl+C closes the workspace.'
+    'The GUI requires a browser already installed. Live capture requires a separately obtained PresentMon Console.'
+    'The matching GPL-3.0-only application source is included as Rezeal-Performance-Source.zip.'
+    "Source revision: $commit"
+    'Node.js v26.13.1 is a separately distributed runtime. Its license and third-party notices are in runtime/LICENSE.txt.'
+    'Node.js runtime and upstream sources: https://nodejs.org/dist/v26.13.1/'
+    "Runtime SHA-256: $nodeHash"
+) | Set-Content -LiteralPath (Join-Path $stage 'START-HERE.txt') -Encoding utf8
+
+Get-ChildItem -LiteralPath $stage -File -Recurse | ForEach-Object {
+    [pscustomobject]@{path=[IO.Path]::GetRelativePath($stage,$_.FullName).Replace('\','/');sha256=(Get-FileHash -LiteralPath $_.FullName).Hash.ToLowerInvariant()}
+} | Sort-Object path | ConvertTo-Json -Depth 3 | Set-Content -LiteralPath (Join-Path $stage 'SHA256.json') -Encoding utf8
+$portable = Join-Path $destination 'rezeal-performance-v0.4.0-windows-x64.zip'
+Compress-Archive -LiteralPath $stage -DestinationPath $portable -CompressionLevel Optimal
+Get-FileHash -LiteralPath $portable -Algorithm SHA256

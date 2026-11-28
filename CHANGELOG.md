@@ -4,6 +4,7 @@
 
 - Add capture cancellation, timing progress, isolated trace cleanup, and checks for incomplete recordings.
 - Add a local browser workspace for capture, comparison, report exports, history, and settings. Include a synthetic recording flow for first use.
+- Supply a Windows x64 portable build with a verified Node runtime, runtime notices, and matching GPL application source.
 
 ## 0.3.0 · unreleased
 
