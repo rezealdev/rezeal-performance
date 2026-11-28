@@ -14,7 +14,45 @@ const query = promisify(execFile);
 const positive = value => Number.isSafeInteger(value) && value > 0 ? value : null;
 
 function model(value) {
-  return typeof value === 'string' && /^[\w .(),+@®™©-]{1,96}$/u.test(value.trim()) ? value.trim() : null;
+  return typeof value === 'string' && /^[\w .(),+@®™©-]{1,96}$/u.test(value.trim())
+    && !/\S@\S/.test(value) ? value.trim() : null;
+}
+
+function reportObservations({ profile, telemetry }) {
+  const validObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+  const release = value => typeof value === 'string' && /^[\w.+-]{1,64}$/.test(value) ? value : null;
+  const counter = value => Number.isFinite(value) && value >= 0 ? value : null;
+  const bytes = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
+  return {
+    profile: validObject(profile) ? {
+      source: ['Node os', 'Node os; Windows CIM video controller'].includes(profile.source) ? profile.source : null,
+      os: {
+        platform: ['win32', 'linux', 'darwin', 'freebsd', 'openbsd', 'aix', 'sunos', 'android'].includes(profile.os?.platform)
+          ? profile.os.platform : null,
+        release: release(profile.os?.release),
+        arch: ['x64', 'arm64', 'ia32', 'arm', 'ppc64', 's390x', 'riscv64', 'loong64', 'mips', 'mipsel'].includes(profile.os?.arch)
+          ? profile.os.arch : null,
+      },
+      cpu: { model: model(profile.cpu?.model), logicalCores: positive(profile.cpu?.logicalCores) },
+      memoryBytes: positive(profile.memoryBytes),
+      video: Array.isArray(profile.video) ? profile.video.slice(0, 8).filter(row => model(row?.model)).map(row => ({
+        model: model(row.model),
+        driver: typeof row.driver === 'string' && /^[\d.]{1,48}$/.test(row.driver) ? row.driver : null,
+        width: positive(row.width),
+        height: positive(row.height),
+        refreshHz: Number.isFinite(row.refreshHz) && row.refreshHz > 1 ? row.refreshHz : null,
+      })) : null,
+    } : null,
+    telemetry: validObject(telemetry) ? {
+      hostCpuPct: telemetry.hostCpuPct <= 100 ? counter(telemetry.hostCpuPct) : null,
+      hostRamBytes: bytes(telemetry.hostRamBytes),
+      studioCpuPct: counter(telemetry.studioCpuPct),
+      studioRssBytes: bytes(telemetry.studioRssBytes),
+      intervalMs: counter(telemetry.intervalMs),
+      source: 'Node os and process',
+      scope: 'Host and Studio process',
+    } : null,
+  };
 }
 
 async function windowsAdapters() {
@@ -115,4 +153,4 @@ function createMonitor({ now = () => performance.now(), system = os, studio = pr
     stopPreview() { previewStart = null; previewCache = undefined; }, syntheticPreview };
 }
 
-module.exports = { createMonitor, systemProfile };
+module.exports = { createMonitor, systemProfile, reportObservations };

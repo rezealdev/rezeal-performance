@@ -254,7 +254,7 @@ function runCollector(executable, args, timeoutMs, control = {}, dependencies = 
           return;
         }
         const hint = /(?:denied|privilege|administrator|0x80070005)/i.test(diagnostics)
-          ? ' Windows denied access to the capture session. Review local ETW permissions.' : ' Check that the target is rendering and the collector can start a trace session.';
+          ? ' Windows denied access to ETW. Ask the machine administrator about Performance Log Users access, then sign out and back in if membership changed.' : ' Check that the target is rendering and the collector can start a trace session.';
         reject(Error('PresentMon failed (exit ' + code + ').' + hint + cleanupHint));
       } else resolve();
     });

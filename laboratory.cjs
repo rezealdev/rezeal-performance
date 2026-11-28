@@ -5,6 +5,7 @@ const { compareSeries, canonical } = require('./series.cjs');
 const { evaluateGate, validatePolicy } = require('./gate.cjs');
 const { renderReport, html, markdown, reportHtml, seriesHtmlBody } = require('./reports.cjs');
 const { validate } = require('./runs.cjs');
+const { reportObservations } = require('./telemetry.cjs');
 const { version } = require('./package.json');
 
 const LIMIT = 30;
@@ -42,10 +43,16 @@ function assessPairs(pairs, dataKind) {
     return quality('rejected', [error.message]);
   }
   if (pairs.length < 3) reasons.push('At least three matched pairs are needed to inspect repeatability.');
-  if (series.coverage.maxSeconds > series.coverage.minSeconds * 1.1) reasons.push('Recorded durations differ by more than 10%.');
+  if (series.coverage.maxSeconds > series.coverage.minSeconds * 1.1) reasons.push(
+    'Recorded durations differ by more than 10% (' + series.coverage.minSeconds.toFixed(2)
+    + ' to ' + series.coverage.maxSeconds.toFixed(2) + ' seconds). Check route timing and interruptions.');
   for (const metric of ['averageFps', 'p99Ms']) {
     const { a, b } = series.summary[metric];
-    if ([a, b].some(value => value.mad > value.median * 0.1)) reasons.push(metric + ' varies by more than 10% median absolute deviation within a group.');
+    if ([a, b].some(value => value.mad > value.median * 0.1)) reasons.push(
+      (metric === 'averageFps' ? 'Mean submission FPS' : 'p99 frametime')
+      + ' exceeds the 10% median absolute deviation limit (baseline '
+      + (100 * (a.mad / a.median)).toFixed(2) + '%, candidate '
+      + (100 * (b.mad / b.median)).toFixed(2) + '%). Repeat the matched route and check foreground, background load, and settings.');
   }
   if (reasons.length) return quality('inconclusive', reasons, series);
   if (!series.distribution) reasons.push('Frametime interval counts are missing in at least one run.');
@@ -84,7 +91,7 @@ function createSession({ name, dataKind, baseline, candidates, policy = POLICY }
   const payload = {
     schema: 2, type: 'rezeal-performance-laboratory', softwareVersion: version, name, dataKind,
     plan: { baselineRuns: baseline.length, candidateGroups: comparisons.length, recommendation: 'Alternate participant order across at least three matched pairs.' },
-    observations: dataKind === 'measured' ? { profile: observed.profile ?? null, telemetry: observed.telemetry ?? null } : null,
+    observations: dataKind === 'measured' ? reportObservations(observed) : null,
     comparisons,
     limitations: ['Conditions and provenance are operator declarations. The hash checks content integrity only.',
       'Host observations, if included, are local snapshots outside the benchmark runs.',

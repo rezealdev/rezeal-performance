@@ -215,7 +215,8 @@ function compare(a,b){
  for(const key of ['id','version','metric','approximateQuantiles','maxBinRelativeWidth'])need(a.collector[key]===b.collector[key],'Different collector/metric/version/quantile method; collect all participants with the same external collector');
  const keys=a.conditions.application?APPLICATION_FIELDS:FIELDS;
  need(Boolean(a.conditions.application)===Boolean(b.conditions.application),'Conditions differ: workload type');
- for(const key of keys.filter(k=>!['participant','buildSha256'].includes(k)))need(JSON.stringify(a.conditions[key])===JSON.stringify(b.conditions[key]),'Conditions differ: '+key);
+ const mismatched=keys.filter(key=>key!=='participant'&&key!=='buildSha256'&&JSON.stringify(a.conditions[key])!==JSON.stringify(b.conditions[key]));
+ need(mismatched.length===0,'Conditions differ: '+mismatched.join(', ')+'. Check both runs against the same benchmark protocol.');
  const metrics={};for(const key of ['averageFps','low1Fps','p95Ms','p99Ms'])metrics[key]={a:a.frames[key],b:b.frames[key],difference:b.frames[key]-a.frames[key]};
  for(const [name,key]of [['stuttersOver50MsPerMinute','stuttersOver50Ms'],['stuttersOver100MsPerMinute','stuttersOver100Ms']]){const x=a.frames[key]*60000/a.frames.measuredMs,y=b.frames[key]*60000/b.frames.measuredMs;metrics[name]={a:x,b:y,difference:y-x};}
  const dataKind=a.dataKind??b.dataKind;

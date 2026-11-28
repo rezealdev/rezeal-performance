@@ -42,6 +42,20 @@ test('session quality distinguishes unusable data from repeatable matched groups
   assert.equal(assessPairs(edited, 'synthetic').status, 'rejected');
 });
 
+test('comparison rejection identifies mismatched fields and groups without exposing values', () => {
+  const pairs = applications();
+  pairs[0].candidate.conditions.resolution = [1920, 1080];
+  pairs[0].candidate.conditions.vsync = true;
+  assert.throws(() => compareSeries(pairs, { dataKind: 'synthetic' }),
+    /Pair 1: Conditions differ: resolution, vsync\./);
+  const groupMismatch = applications();
+  groupMismatch[1].baseline.conditions.resolution = groupMismatch[1].candidate.conditions.resolution = [1920, 1080];
+  const outcome = assessPairs(groupMismatch, 'synthetic');
+  assert.equal(outcome.status, 'rejected');
+  assert.match(outcome.reasons[0], /Pair 2: In the baseline group, compared with pair 1: Conditions differ: resolution/);
+  assert.doesNotMatch(outcome.reasons[0], /1920|1280/);
+});
+
 test('laboratory report checksums cover multi-candidate quality and exclude synthetic host observations', () => {
   const pairs = applications();
   const report = createSession({ name: 'Renderer study', dataKind: 'synthetic', baseline: pairs.map(pair => pair.baseline),
@@ -58,6 +72,31 @@ test('laboratory report checksums cover multi-candidate quality and exclude synt
   restored.comparisons[0].quality.status = 'rejected';
   assert.equal(verifyLabReport(restored), false);
   assert.throws(() => renderLabReport(restored, 'html'), /integrity/);
+});
+
+test('measured report exports only documented host observation fields', () => {
+  const pairs = applications().map(({ baseline, candidate }) => ({
+    baseline: { ...baseline, dataKind: 'measured' }, candidate: { ...candidate, dataKind: 'measured' },
+  }));
+  const report = createSession({ name: 'Renderer study', dataKind: 'measured', baseline: pairs.map(pair => pair.baseline),
+    candidates: [{ name: 'Build B', runs: pairs.map(pair => pair.candidate) }],
+  }, {
+    profile: { source: 'Node os; Windows CIM video controller', hostname: 'private-host', username: 'private-user',
+      os: { platform: 'win32', release: '10.0.0', arch: 'x64', home: 'C:\\Users\\private-user' },
+      cpu: { model: 'user@example.invalid', logicalCores: 8, serial: 'private-cpu-id' }, memoryBytes: 1024,
+      video: [{ model: 'Test GPU', driver: '1.2', width: 1920, height: 1080, refreshHz: 60, deviceId: 'private-device' }],
+    },
+    telemetry: { hostCpuPct: 20, hostRamBytes: 512, studioCpuPct: 1, studioRssBytes: 64, intervalMs: 1000,
+      source: 'private-install-path', account: 'private-account' },
+  });
+  assert.equal(report.observations.profile.cpu.model, null);
+  assert.equal(report.observations.profile.cpu.logicalCores, 8);
+  assert.equal(report.observations.profile.video[0].model, 'Test GPU');
+  assert.equal(report.observations.telemetry.hostRamBytes, 512);
+  for (const format of ['json', 'markdown', 'html']) {
+    assert.doesNotMatch(renderLabReport(report, format), /private-|example\.invalid|deviceId|hostname|username/);
+  }
+  assert.equal(verifyLabReport(report), true);
 });
 
 test('telemetry keeps a fixed history and leaves unavailable counters blank', async () => {

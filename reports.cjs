@@ -40,6 +40,7 @@ function conditionLines(report) {
     'FPS cap ' + (c.fpsCap || 'uncapped') + ' / VSync ' + (c.vsync ? 'on' : 'off') + ' / warm-up ' + c.warmupSeconds + ' s',
     'Collector ' + report.collector.id + (report.collector.version ? ' ' + report.collector.version : ''),
   ];
+  if (report.collector.id === 'presentmon-v1') lines.push('FPS counts present submissions. Some submissions never reach the display.');
   if (report.coverage) {
     const { minFrames, minSeconds, maxSeconds } = report.coverage;
     lines.push('Coverage: at least ' + number(minFrames) + ' intervals per run / '

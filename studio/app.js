@@ -524,7 +524,8 @@ $('monitor-capture').onchange = () => perform(async () => {
 $('monitor-review').onclick = () => perform(async () => {
   if (!monitorCaptureInfo || !$('monitor-stream').value) throw Error('Select a capture and its actual rendering stream.');
   const result = await request(forId('frame-summary', monitorCaptureInfo) + '&stream=' + encodeURIComponent($('monitor-stream').value));
-  $('monitor-source').textContent = (result.dataKind === 'synthetic' ? 'Synthetic capture' : 'Completed measured capture') + ' · ' + result.source;
+  $('monitor-source').textContent = (result.dataKind === 'synthetic' ? 'Synthetic capture' : 'Completed measured capture')
+    + ' · ' + result.source + '. FPS counts present submissions. Some submissions never reach the display.';
   frameCards('monitor-frames', result.frames);
 }, $('monitor-review'));
 
@@ -638,6 +639,8 @@ async function openReport(id, record) {
       }
       if (group.series) {
         const s = group.series;
+        if (s.collector.id === 'presentmon-v1') panel.append(element('p',
+          'FPS counts present submissions. Some submissions never reach the display.', 'muted'));
         panel.append(table(['Metric', 'Baseline median', 'Candidate median', 'Paired median %'],
           Object.entries(metrics).map(([key, label]) => [label, number(s.summary[key]?.a.median),
             number(s.summary[key]?.b.median), s.percentChanges?.[key] ? number(s.percentChanges[key].median) + '%' : '—'])));
@@ -657,6 +660,8 @@ async function openReport(id, record) {
   const condition = report.conditions;
   summary.append(head, element('p', report.pairs.length + ' matched pairs · ' + (condition.application
     ?? ('Minecraft ' + condition.minecraft + ' · Java ' + condition.javaMajor)) + ' · ' + condition.resolution.join(' × '), 'muted'));
+  if (report.collector.id === 'presentmon-v1') summary.append(element('p',
+    'FPS counts present submissions. Some submissions never reach the display.', 'muted'));
   const metricTable = table(['Metric', 'Baseline', 'Candidate', 'Paired median Δ', 'Paired Δ MAD', 'Paired median %'],
     Object.entries(metrics).map(([key, label]) => {
       const data = report.summary[key];

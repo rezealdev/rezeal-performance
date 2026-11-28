@@ -71,9 +71,12 @@ function compareSeries(pairs, { dataKind } = {}) {
         throw Error('Run provenance differs from the declared series origin');
       }
       if (index > 0) {
-        compare(first.baseline, baseline);
-        compare(first.candidate, candidate);
         for (const side of ['baseline', 'candidate']) {
+          try {
+            compare(first[side], pair[side]);
+          } catch (error) {
+            throw Error('In the ' + side + ' group, compared with pair 1: ' + error.message);
+          }
           const reference = first[side].conditions;
           const run = pair[side].conditions;
           if (reference.participant !== run.participant || reference.buildSha256 !== run.buildSha256) {
