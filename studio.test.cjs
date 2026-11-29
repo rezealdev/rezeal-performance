@@ -251,6 +251,40 @@ test('studio loads intact history despite damaged report metadata and settings',
   assert.equal((await app.request('state')).body.settings.duration, 90);
 });
 
+test('studio recovers invalid persisted settings field by field and validates new values', async (t) => {
+  const observedCollectors = [];
+  const app = await fixture(t, { detectConsole: collector => {
+    observedCollectors.push(collector);
+    return { version: '2.4.0' };
+  } });
+  const file = path.join(app.directory, 'settings.json');
+  for (const [stored, expected] of [
+    [{ collector: false, warmup: 601, duration: [90] }, { collector: '', warmup: 60, duration: 60 }],
+    [{ collector: 'C:/qa/PresentMon.exe', warmup: '25', duration: 1800 },
+      { collector: 'C:/qa/PresentMon.exe', warmup: 60, duration: 1800 }],
+    [{ collector: '//remote/PresentMon.exe', warmup: 0, duration: 1.5 }, { collector: '', warmup: 0, duration: 60 }],
+    [{ collector: '', warmup: -1, duration: 0 }, { collector: '', warmup: 60, duration: 60 }],
+    [{ collector: '', warmup: 600, duration: 1801 }, { collector: '', warmup: 600, duration: 60 }],
+  ]) {
+    const original = JSON.stringify(stored);
+    fs.writeFileSync(file, original);
+    const state = await app.request('state');
+    assert.equal(state.status, 200);
+    assert.deepEqual(state.body.settings, expected);
+    assert.equal((await app.request('collector', {})).status, 200);
+    assert.equal(observedCollectors.at(-1), expected.collector || undefined);
+    assert.equal(fs.readFileSync(file, 'utf8'), original);
+  }
+  const original = fs.readFileSync(file, 'utf8');
+  for (const bad of [{ warmup: [20] }, { warmup: true }, { duration: 1801 }]) {
+    assert.equal((await app.request('settings', { collector: '', warmup: 20, duration: 90, ...bad })).status, 400);
+    assert.equal(fs.readFileSync(file, 'utf8'), original);
+  }
+  const saved = await app.request('settings', { collector: '', warmup: '20', duration: '90' });
+  assert.equal(saved.status, 200);
+  assert.deepEqual(saved.body, { collector: '', warmup: 20, duration: 90 });
+});
+
 test('synthetic capture is cancellable, preserves its provenance, and can be declared locally', async (t) => {
   const app = await fixture(t, { capture: () => assert.fail('Synthetic recording may not call PresentMon') });
   const first = (await app.request('simulate', {})).body;

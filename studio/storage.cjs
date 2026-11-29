@@ -13,6 +13,25 @@ function invalid(message, status = 400) {
   return Object.assign(Error(message), { status });
 }
 
+function validatedSettings(input, fromDisk = false) {
+  const { collector } = input;
+  const validCollector = typeof collector === 'string' && collector.length <= 1024
+    && !/[\r\n\0]/.test(collector) && (!collector || /^[a-z]:[\\/]/i.test(collector));
+  if (!validCollector && !fromDisk) {
+    throw invalid('Enter an absolute Windows path to a trusted local PresentMon Console, or leave it blank.');
+  }
+  function timing(key, min, max, label) {
+    const value = input[key];
+    // The settings form sends digit strings. Persisted settings use JSON numbers.
+    const number = !fromDisk && typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value;
+    if (Number.isSafeInteger(number) && number >= min && number <= max) return number;
+    if (fromDisk) return DEFAULTS[key];
+    throw invalid(label + ' must be an integer from ' + min + ' to ' + max + '.');
+  }
+  return { collector: validCollector ? collector.trim() : DEFAULTS.collector,
+    warmup: timing('warmup', 0, 600, 'Warm-up'), duration: timing('duration', 1, 1800, 'Duration') };
+}
+
 function folder(directory) {
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
   const stat = fs.lstatSync(directory);
@@ -77,8 +96,7 @@ function createStorage(dataDir) {
       try {
         const saved = json(prefs, 8192);
         if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return { ...DEFAULTS };
-        return { collector: saved.collector ?? DEFAULTS.collector, warmup: saved.warmup ?? DEFAULTS.warmup,
-          duration: saved.duration ?? DEFAULTS.duration };
+        return validatedSettings(saved, true);
       } catch (error) {
         // Keep the damaged file for diagnosis until the operator saves settings again.
         if (error instanceof SyntaxError) return { ...DEFAULTS };
@@ -165,4 +183,4 @@ function createStorage(dataDir) {
   };
 }
 
-module.exports = { createStorage, invalid };
+module.exports = { createStorage, invalid, validatedSettings };

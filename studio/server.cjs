@@ -14,7 +14,7 @@ const { readCapture } = require('../wizard.cjs');
 const { createMonitor, systemProfile } = require('../telemetry.cjs');
 const { createSession, renderLabReport } = require('../laboratory.cjs');
 const { syntheticSeries, syntheticPairs, sampleCsv } = require('./demo.cjs');
-const { createStorage, invalid } = require('./storage.cjs');
+const { createStorage, invalid, validatedSettings } = require('./storage.cjs');
 
 const MAX_BODY = 4 * 1024 * 1024;
 const STATIC = new Map([
@@ -116,18 +116,6 @@ function declaration(input) {
     simulationDistance: integer(input.simulationDistance, 2, 64, 'Simulation distance') };
 }
 
-function validatedSettings(input) {
-  const collector = input.collector;
-  if (typeof collector !== 'string' || collector.length > 1024 || /[\r\n\0]/.test(collector)
-      || (collector && !/^[a-z]:[\\/]/i.test(collector))) {
-    throw invalid('Enter an absolute Windows path to a trusted local PresentMon Console, or leave it blank.');
-  }
-  return {
-    collector: collector.trim(), warmup: integer(input.warmup, 0, 600, 'Warm-up'),
-    duration: integer(input.duration, 1, 1800, 'Duration'),
-  };
-}
-
 async function simulateCapture({ out, pid, signal, onProgress }) {
   for (const [index, phase] of ['warmup', 'recording', 'finishing'].entries()) {
     onProgress({ phase, elapsedSeconds: index });
@@ -175,7 +163,7 @@ async function startStudio(options = {}, dependencies = {}) {
     if (active) throw invalid('One capture is already running.', 409);
     const { id, directory } = storage.newCapture();
     const controller = new AbortController();
-    const settings = validatedSettings(storage.settings());
+    const settings = storage.settings();
     const target = synthetic ? 'minecraft' : targetMode(input.target);
     const pid = synthetic ? (parseInt(id.slice(0, 8), 16) || 1) : integer(input.pid, 1, 4294967295, 'Target process ID');
     const warmup = synthetic ? 1 : integer(input.warmup, 0, 600, 'Warm-up');
@@ -309,7 +297,7 @@ async function startStudio(options = {}, dependencies = {}) {
           case 'POST /api/settings': result = storage.writeSettings(validatedSettings(input)); break;
           case 'POST /api/collector': {
             if (active) throw invalid('Wait for capture to finish before probing the collector.', 409);
-            const { version } = detect(validatedSettings(storage.settings()).collector || undefined);
+            const { version } = detect(storage.settings().collector || undefined);
             result = { version };
             break;
           }

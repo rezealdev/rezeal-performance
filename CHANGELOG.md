@@ -2,7 +2,7 @@
 
 ## 0.5.2
 
-- Keep Studio usable when local settings or report metadata are damaged. Preserve invalid settings until they are explicitly saved again.
+- Keep Studio usable when local settings or report metadata are damaged. Use safe defaults for individual invalid settings while preserving the file until settings are explicitly saved again.
 - Bound CSV fields per row and across the file before malformed input can cause excessive allocation.
 
 ## 0.5.1
