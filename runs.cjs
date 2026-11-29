@@ -4,18 +4,24 @@
 const fs=require('node:fs'),crypto=require('node:crypto');
 const { dirname, resolve } = require('node:path');
 const sha=b=>crypto.createHash('sha256').update(b).digest('hex');
-const LIMIT=32*1024*1024,MAX_ROWS=300000;
+const LIMIT=32*1024*1024,MAX_ROWS=300000,MAX_COLUMNS=128,MAX_CELLS=8000000;
 function need(ok,message){if(!ok)throw Error(message);}
 function fields(value,required,optional=[]){need(value&&typeof value==='object'&&!Array.isArray(value)&&required.every(k=>Object.hasOwn(value,k))&&Object.keys(value).every(k=>required.includes(k)||optional.includes(k)),'Invalid report fields');}
 function read(file,max=LIMIT){const s=fs.lstatSync(file);need(s.isFile()&&!s.isSymbolicLink()&&s.size<=max,'Input must be a bounded regular file');return fs.readFileSync(file);}
 function csv(text){
- const rows=[];let row=[],field='',quoted=false,closed=false;
+ const rows=[];let row=[],field='',quoted=false,closed=false,cells=0;
+ function append(){need(row.length<MAX_COLUMNS,'CSV column limit');row.push(field);}
+ function finish(){
+  cells+=row.length;need(cells<=MAX_CELLS,'CSV cell limit');
+  if(row.some(v=>v!==''))rows.push(row);
+  row=[];need(rows.length<=MAX_ROWS,'CSV row limit');
+ }
  for(let i=0;i<text.length;i++){const c=text[i];if(quoted){if(c==='"'){if(text[i+1]==='"'){field+='"';i++;}else{quoted=false;closed=true;}}else field+=c;continue;}
   if(c==='"'){need(!field&&!closed,'Malformed CSV quote');quoted=true;continue;}
-  if(c===','||c==='\n'||c==='\r'){row.push(field);field='';closed=false;if(c!==','){if(c==='\r'&&text[i+1]==='\n')i++;if(row.some(v=>v!==''))rows.push(row);row=[];need(rows.length<=MAX_ROWS,'CSV row limit');}continue;}
+  if(c===','||c==='\n'||c==='\r'){append();field='';closed=false;if(c!==','){if(c==='\r'&&text[i+1]==='\n')i++;finish();}continue;}
   need(!closed,'Data after closing CSV quote');field+=c;
  }
- need(!quoted,'Unclosed CSV quote');if(field||row.length){row.push(field);rows.push(row);}need(rows.length>=2&&rows.length<=MAX_ROWS,'No samples or row limit');return rows;
+ need(!quoted,'Unclosed CSV quote');if(field||row.length){append();finish();}need(rows.length>=2&&rows.length<=MAX_ROWS,'No samples or row limit');return rows;
 }
 const FIELDS=['participant','minecraft','javaMajor','hardwareSha256','worldSha256','settingsSha256','buildSha256','replaySha256','resolution','renderDistance','simulationDistance','fpsCap','vsync','warmupSeconds'];
 const APPLICATION_FIELDS=['participant','application','scenarioSha256','hardwareSha256','settingsSha256','buildSha256','replaySha256','resolution','fpsCap','vsync','warmupSeconds'];

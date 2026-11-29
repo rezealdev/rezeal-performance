@@ -74,7 +74,16 @@ function createStorage(dataDir) {
     root,
     settings() {
       if (!fs.existsSync(prefs)) return { ...DEFAULTS };
-      return { ...DEFAULTS, ...json(prefs, 8192) };
+      try {
+        const saved = json(prefs, 8192);
+        if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return { ...DEFAULTS };
+        return { collector: saved.collector ?? DEFAULTS.collector, warmup: saved.warmup ?? DEFAULTS.warmup,
+          duration: saved.duration ?? DEFAULTS.duration };
+      } catch (error) {
+        // Keep the damaged file for diagnosis until the operator saves settings again.
+        if (error instanceof SyntaxError) return { ...DEFAULTS };
+        throw error;
+      }
     },
     writeSettings(value) {
       atomicWrite(prefs, value, 8192);
@@ -137,10 +146,14 @@ function createStorage(dataDir) {
     reportList() {
       return entries(reports, '.json').slice(0, 50).flatMap(({ name }) => {
         try {
-          const { id, createdAt, series } = readReport(name.slice(0, -5));
+          const key = name.slice(0, -5);
+          const { id, createdAt, series } = readReport(key);
+          if (id !== key || typeof createdAt !== 'string'
+              || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(createdAt)) return [];
           if (series.type === 'rezeal-performance-laboratory') {
             return [{ id, createdAt, dataKind: series.dataKind, session: series.name, groups: series.comparisons.length }];
           }
+          if (series.type !== 'rezeal-performance-series') return [];
           return [{ id, createdAt, dataKind: series.dataKind, baseline: series.baselineLabel, candidate: series.candidateLabel, pairs: series.pairs.length }];
         } catch { return []; }
       }).sort((a, b) => b.createdAt.localeCompare(a.createdAt));

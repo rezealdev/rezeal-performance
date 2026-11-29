@@ -1,6 +1,6 @@
 {
   "name": "rezeal-performance",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "Local performance laboratory for matched game and application frame captures",
   "license": "GPL-3.0-only",
   "private": true,

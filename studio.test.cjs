@@ -233,6 +233,24 @@ async function waitJob(app, id, acceptable) {
   throw Error('Capture fixture did not reach ' + acceptable.join(', '));
 }
 
+test('studio loads intact history despite damaged report metadata and settings', async (t) => {
+  const app = await fixture(t);
+  const usable = await app.request('sample-session', {});
+  assert.equal(usable.status, 200);
+  const id = randomUUID();
+  const settings = path.join(app.directory, 'settings.json');
+  fs.writeFileSync(settings, '{broken');
+  fs.writeFileSync(path.join(app.directory, 'reports', id + '.json'),
+    JSON.stringify({ id, createdAt: null, series: usable.body.series }));
+  const state = await app.request('state');
+  assert.equal(state.status, 200);
+  assert.deepEqual(state.body.reports.map(report => report.id), [usable.body.id]);
+  assert.deepEqual(state.body.settings, { collector: '', warmup: 60, duration: 60 });
+  assert.equal(fs.readFileSync(settings, 'utf8'), '{broken');
+  assert.equal((await app.request('settings', { collector: '', warmup: 20, duration: 90 })).status, 200);
+  assert.equal((await app.request('state')).body.settings.duration, 90);
+});
+
 test('synthetic capture is cancellable, preserves its provenance, and can be declared locally', async (t) => {
   const app = await fixture(t, { capture: () => assert.fail('Synthetic recording may not call PresentMon') });
   const first = (await app.request('simulate', {})).body;

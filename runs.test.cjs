@@ -26,6 +26,13 @@ test('mean FPS validation keeps relative precision for both normal and very low 
  a.throws(() => compare(slow, manipulated), /averageFps=2e-9, samples=3000, measuredMs=3000000000000000, expectedFps=1e-9, absoluteDifference=1e-9, tolerance=/);
 });
 test('malformed, missing, duplicate and invalid selected intervals fail closed',()=>{for(const s of ['a,b\n"broken','a,a\n1,2','ProcessID,SwapChainAddress,FPS\n42,0xabc,100','ProcessID,SwapChainAddress,MsBetweenPresents\n42,0xabc,10\n42,0xabc,0','ProcessID,SwapChainAddress,MsBetweenPresents\n42,0xabc,10\n42,0xabc,NaN','ProcessID,SwapChainAddress,MsBetweenPresents\n42,0xabc,'])a.throws(()=>importPresentMon(Buffer.from(s),{processId:42,swapchain:'0xabc',collectorVersion:'2.4.0',runConditions:c()}));a.throws(()=>csv('a,b\n"x"bad,2'));});
+test('CSV rejects an overly wide row before materializing the rest of its fields', () => {
+ const row = 'data' + ','.repeat(127);
+ a.equal(csv('field\n' + row)[1].length, 128);
+ for (const ending of ['', '\r\n']) {
+  a.throws(() => csv('field\n' + row + ',' + ending), /CSV column limit/);
+ }
+});
 test('unmatched conditions, timing, collectors and insufficient coverage cannot be compared',()=>{const x=run(),y=run();y.conditions.participant='rezeal';a.equal(compare(x,y).metrics.averageFps.difference,0);y.conditions.resolution=[1600,900];a.throws(()=>compare(x,y),/resolution/);y.conditions=x.conditions;y.collector.version='2.3.0';a.throws(()=>compare(x,y),/collector/);y.collector=x.collector;y.session.excludedGaps=1;a.throws(()=>compare(x,y),/Unqualified/);y.session.excludedGaps=0;y.frames.samples=1;a.throws(()=>compare(x,y));});
 test('condition privacy allowlist rejects identifiers and invented test setup',()=>{a.throws(()=>conditions({...c(),player:'private'}));a.throws(()=>conditions({...c(),worldSha256:'my world'}));a.throws(()=>conditions({...c(),warmupSeconds:0}));});
 test('Core qualification retains approximation and cannot substitute for an external capture',()=>{const internal=run();internal.collector={id:'rezeal-render-loop',metric:'frame-interval-ms',approximateQuantiles:true,maxBinRelativeWidth:.02};internal.client={minecraft:'1.21.1',core:'34.2.0',configSchema:20};internal.conditions=null;internal.comparisonReady=false;delete internal.frames.low01Fps;const qualified=qualifyCore(internal,{...c(),participant:'rezeal'});a.equal(qualified.comparisonReady,true);a.equal(qualified.collector.approximateQuantiles,true);a.equal(internal.conditions,null);a.throws(()=>qualifyCore(internal,c()));a.throws(()=>compare(run(),qualified),/collector/);qualified.frames.low1Fps=null;a.throws(()=>compare(qualified,qualified),/Unqualified/);});

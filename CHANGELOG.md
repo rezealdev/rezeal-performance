@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.2
+
+- Keep Studio usable when local settings or report metadata are damaged. Preserve invalid settings until they are explicitly saved again.
+- Bound CSV fields per row and across the file before malformed input can cause excessive allocation.
+
 ## 0.5.1
 
 - Add a five-minute Studio guide, current screenshots, two synthetic datasets and runnable JavaScript, TypeScript and CI integration examples.
