@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.3
+
+- Show capture requirements before recording and explain how to recover from limited, inconclusive and rejected comparisons.
+- Explain how to locate PresentMon Console and resolve ETW access errors. Identify submission FPS in Studio and exported reports.
+- Keep export and removal actions tied to the report currently displayed, even when report requests complete out of order. Give exports distinct filenames by report.
+
 ## 0.5.2
 
 - Keep Studio usable when local settings or report metadata are damaged. Use safe defaults for individual invalid settings while preserving the file until settings are explicitly saved again.

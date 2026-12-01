@@ -147,6 +147,25 @@ test('aborting the collector stops only its named trace and reports the cancella
   assert.equal(progress[0].phase, 'warmup');
 });
 
+test('collector access errors give ETW recovery steps and retain cleanup uncertainty', async () => {
+  const child = new EventEmitter();
+  child.stderr = new EventEmitter();
+  const stopped = [];
+  const pending = runCollector(consolePath, args, 1000, {}, {
+    spawn: () => child,
+    stopTrace: (_, session) => { stopped.push(session); return false; },
+  });
+  child.stderr.emit('data', 'Access denied (0x80070005) private diagnostic');
+  child.emit('close', 6);
+  await assert.rejects(pending, error => {
+    assert.match(error.message, /exit 6.*ETW trace.*Performance Log Users.*sign out and back in/);
+    assert.match(error.message, /did not confirm cleanup/);
+    assert.doesNotMatch(error.message, /private diagnostic/);
+    return true;
+  });
+  assert.deepEqual(stopped, ['rezeal-local-test']);
+});
+
 test('application capture refuses stale selections and never publishes a reused PID', async (t) => {
   const root = fs.mkdtempSync(path.join(tmpdir(), 'rezeal-application-test-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));

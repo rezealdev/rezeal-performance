@@ -18,46 +18,47 @@ const POLICY = Object.freeze({ minPairs: 3, thresholds: Object.freeze({
 function assessPairs(pairs, dataKind) {
   const quality = (status, reasons, series = null) => ({ status, reasons, series });
   if (!['synthetic', 'measured'].includes(dataKind)) return quality('rejected', ['Declare the session data origin.']);
-  if (!Array.isArray(pairs) || !pairs.length) return quality('inconclusive', ['No matched pairs.']);
+  if (!Array.isArray(pairs) || !pairs.length) return quality('inconclusive', ['No matched pairs. Add a baseline and candidate run from the same setup.']);
   if (pairs.length > LIMIT) return quality('rejected', ['A session group supports at most ' + LIMIT + ' pairs.']);
-  if (pairs.some(pair => !pair?.baseline || !pair?.candidate)) return quality('inconclusive', ['A run is missing from a pair.']);
+  if (pairs.some(pair => !pair?.baseline || !pair?.candidate)) return quality('inconclusive', ['A run is missing from a pair. Add the missing baseline or candidate run.']);
   const runs = pairs.flatMap(({ baseline, candidate }) => [baseline, candidate]);
   try {
     for (const run of runs) validate(run);
   } catch (error) {
-    return quality('rejected', [error.message]);
+    return quality('rejected', [error.message + ' Reimport the original capture or replace the invalid run.']);
   }
   if (runs.some(run => run.dataKind && run.dataKind !== dataKind)) {
-    return quality('rejected', ['Run provenance differs from the declared session origin.']);
+    return quality('rejected', ['Run provenance differs from the declared session origin. Use only measured runs or only synthetic runs in a session.']);
   }
   const reasons = [];
-  if (runs.some(run => run.session.excludedGaps > 0 || run.frames.dropped > 0)) reasons.push('At least one run contains recording interruptions or dropped capture intervals.');
-  if (runs.some(run => run.frames.samples < 3000)) reasons.push('At least one run has fewer than 3,000 frame intervals.');
-  if (runs.some(run => run.frames.measuredMs < 30000)) reasons.push('At least one run covers less than 30 seconds.');
-  if (runs.some(run => !run.conditions || run.frames.low1Fps === null)) reasons.push('Measurement conditions or slow-frame metrics are missing.');
+  if (runs.some(run => run.session.excludedGaps > 0 || run.frames.dropped > 0)) reasons.push('At least one run contains recording interruptions or dropped capture intervals. Record again with the target rendering throughout.');
+  if (runs.some(run => run.frames.samples < 3000)) reasons.push('At least one run has fewer than 3,000 frame intervals. Increase the recording time.');
+  if (runs.some(run => run.frames.measuredMs < 30000)) reasons.push('At least one run covers less than 30 seconds. Record at least 30 seconds of usable activity.');
+  if (runs.some(run => !run.conditions)) reasons.push('Measurement conditions are missing. Declare the actual settings for each run before comparing.');
+  if (runs.some(run => run.frames.low1Fps === null)) reasons.push('The 1% low is missing. Reimport the raw intervals or capture the run again.');
   if (reasons.length) return quality('limited', reasons);
   let series;
   try {
     series = compareSeries(pairs, { dataKind });
   } catch (error) {
-    return quality('rejected', [error.message]);
+    return quality('rejected', [error.message + ' Compare runs with matching recorded conditions and collector settings.']);
   }
-  if (pairs.length < 3) reasons.push('At least three matched pairs are needed to inspect repeatability.');
+  if (pairs.length < 3) reasons.push('At least three matched pairs are needed to inspect repeatability. Add pairs using the same conditions and alternate the run order.');
   if (series.coverage.maxSeconds > series.coverage.minSeconds * 1.1) reasons.push(
     'Recorded durations differ by more than 10% (' + series.coverage.minSeconds.toFixed(2)
     + ' to ' + series.coverage.maxSeconds.toFixed(2) + ' seconds). Check route timing and interruptions.');
   for (const metric of ['averageFps', 'p99Ms']) {
     const { a, b } = series.summary[metric];
     if ([a, b].some(value => value.mad > value.median * 0.1)) reasons.push(
-      (metric === 'averageFps' ? 'Mean submission FPS' : 'p99 frametime')
+      (metric === 'averageFps' ? (series.collector.id === 'presentmon-v1' ? 'Mean submission FPS' : 'Mean FPS') : 'p99 frametime')
       + ' exceeds the 10% median absolute deviation limit (baseline '
       + (100 * (a.mad / a.median)).toFixed(2) + '%, candidate '
       + (100 * (b.mad / b.median)).toFixed(2) + '%). Repeat the matched route and check foreground, background load, and settings.');
   }
   if (reasons.length) return quality('inconclusive', reasons, series);
-  if (!series.distribution) reasons.push('Frametime interval counts are missing in at least one run.');
-  if (!series.summary.low01Fps || series.coverage.minFrames < 10000) reasons.push('The 0.1% low is missing or has fewer than ten tail samples in a run.');
-  if (series.collector.approximateQuantiles) reasons.push('The collector estimates frametime percentiles.');
+  if (!series.distribution) reasons.push('Frametime distribution is missing in at least one run. Reimport the source intervals with a collector that provides compatible counts.');
+  if (!series.summary.low01Fps || series.coverage.minFrames < 10000) reasons.push('The 0.1% low is missing or has fewer than ten tail samples in a run. Capture at least 10,000 intervals per run for the 0.1% low gate.');
+  if (series.collector.approximateQuantiles) reasons.push('The collector estimates frametime percentiles. For exact percentiles, use the same interval-based collector for every run.');
   return quality(reasons.length ? 'limited' : 'qualified',
     reasons.length ? reasons : ['Matched conditions, sufficient coverage and acceptable repeatability under the session rules.'], series);
 }
@@ -82,7 +83,7 @@ function createSession({ name, dataKind, baseline, candidates, policy = POLICY }
     const pairs = baseline.map((run, index) => ({ baseline: run, candidate: group.runs[index] }));
     const result = group.runs.length === baseline.length
       ? assessPairs(pairs, dataKind)
-      : { status: 'inconclusive', reasons: ['Baseline and candidate run counts differ.'], series: null };
+      : { status: 'inconclusive', reasons: ['Baseline and candidate run counts differ. Give each baseline run one matching candidate run, in the same order.'], series: null };
     const gate = result.series && result.status !== 'inconclusive'
       ? evaluateGate(() => ({ pairs, dataKind }), policy)
       : { status: 'inconclusive', reason: 'The pair quality does not support a gate decision.' };

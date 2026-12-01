@@ -32,6 +32,11 @@ function relative(report, metric) {
   return (median > 0 ? '+' : '') + number(median) + '%';
 }
 
+function metricLabel(report, key) {
+  const label = METRICS[key] ?? key;
+  return report.collector.id === 'presentmon-v1' ? label.replace(/ FPS$/, ' submission FPS') : label;
+}
+
 function conditionLines(report) {
   const c = report.conditions;
   const lines = [
@@ -40,7 +45,7 @@ function conditionLines(report) {
     'FPS cap ' + (c.fpsCap || 'uncapped') + ' / VSync ' + (c.vsync ? 'on' : 'off') + ' / warm-up ' + c.warmupSeconds + ' s',
     'Collector ' + report.collector.id + (report.collector.version ? ' ' + report.collector.version : ''),
   ];
-  if (report.collector.id === 'presentmon-v1') lines.push('FPS counts present submissions. Some submissions never reach the display.');
+  if (report.collector.id === 'presentmon-v1') lines.push('Submission FPS counts frames submitted by the application. Displayed FPS is unavailable in this report.');
   if (report.coverage) {
     const { minFrames, minSeconds, maxSeconds } = report.coverage;
     lines.push('Coverage: at least ' + number(minFrames) + ' intervals per run / '
@@ -59,7 +64,7 @@ function renderMarkdown(report) {
     '|---|---:|---:|---:|---:|---:|',
   ];
   for (const [key, values] of Object.entries(report.summary)) {
-    lines.push('| ' + markdown(METRICS[key] ?? key) + ' | ' + [values.a.median, values.b.median,
+    lines.push('| ' + markdown(metricLabel(report, key)) + ' | ' + [values.a.median, values.b.median,
       values.difference.median, values.difference.mad].map(number).join(' | ') + ' | ' + relative(report, key) + ' |');
   }
   lines.push('', '## Per-pair p99 frametime', '',
@@ -128,12 +133,14 @@ function reportHtml(title, body) {
 
 function seriesHtmlBody(report) {
   const rows = Object.entries(report.summary).map(([key, values]) =>
-    '<tr><th scope="row">' + html(METRICS[key] ?? key) + '</th>'
+    '<tr><th scope="row">' + html(metricLabel(report, key)) + '</th>'
     + [values.a.median, values.b.median, values.difference.median, values.difference.mad]
       .map((value) => '<td>' + html(number(value)) + '</td>').join('') + '<td>' + html(relative(report, key)) + '</td></tr>').join('');
   const pairs = report.pairs.map(({ pair, metrics, baseline, candidate }) =>
     '<tr>' + [pair, metrics.averageFps.a, metrics.averageFps.b, metrics.p99Ms.a, metrics.p99Ms.b,
       baseline.samples, candidate.samples].map((value) => '<td>' + html(number(value)) + '</td>').join('') + '</tr>').join('');
+  const fpsTitle = metricLabel(report, 'averageFps') + ' by matched pair';
+  const fps = report.collector.id === 'presentmon-v1' ? ' submission FPS' : ' FPS';
   return '<p><strong>' + html(report.dataKind)
     + '</strong> · ' + html(number(report.pairs.length)) + ' matched pairs</p><ul>'
     + conditionLines(report).map((line) => '<li>' + html(line) + '</li>').join('') + '</ul>'
@@ -141,10 +148,10 @@ function seriesHtmlBody(report) {
     + ')</th><th>Candidate median (' + html(report.candidateLabel) + ')</th><th>Paired median Δ</th><th>Paired Δ MAD</th><th>Paired median %</th></tr></thead><tbody>'
     + rows + '</tbody></table></div></section><section><h2>Frame pacing and consistency</h2>'
     + '<p><span class="baseline">Baseline · ' + html(report.baselineLabel) + '</span> / <span class="candidate">Candidate · '
-    + html(report.candidateLabel) + '</span></p><figure class="scroll">' + chart(report, 'averageFps', 'Average FPS by matched pair')
-    + '<figcaption>Average FPS by matched pair</figcaption></figure><figure class="scroll">' + chart(report, 'p99Ms', 'p99 frametime in milliseconds by matched pair')
+    + html(report.candidateLabel) + '</span></p><figure class="scroll">' + chart(report, 'averageFps', fpsTitle)
+    + '<figcaption>' + html(fpsTitle) + '</figcaption></figure><figure class="scroll">' + chart(report, 'p99Ms', 'p99 frametime in milliseconds by matched pair')
     + '<figcaption>p99 frametime by matched pair. Lower frametime means shorter presentation intervals.</figcaption></figure>'
-    + '<div class="scroll"><table><thead><tr><th>Pair</th><th>Baseline FPS</th><th>Candidate FPS</th><th>Baseline p99 ms</th><th>Candidate p99 ms</th>'
+    + '<div class="scroll"><table><thead><tr><th>Pair</th><th>Baseline' + fps + '</th><th>Candidate' + fps + '</th><th>Baseline p99 ms</th><th>Candidate p99 ms</th>'
     + '<th>Baseline samples</th><th>Candidate samples</th></tr></thead><tbody>' + pairs + '</tbody></table></div></section>'
     + '<section><h2>Frametime distribution</h2>' + distributionTable(report.distribution) + '</section>'
     + '<section><h2>Interpretation</h2><ul>' + report.warnings.map((warning) => '<li>' + html(warning) + '</li>').join('')

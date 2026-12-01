@@ -92,11 +92,12 @@
           <div class="job" id="job-panel" hidden><p id="job-label" role="status"></p><progress id="capture-progress" value="0" max="1" aria-label="Estimated capture progress"></progress></div>
         </article>
         <article class="panel">
-          <h2>Test protocol</h2>
+          <h2>Before you record</h2>
           <ol class="steps">
-            <li>Match hardware, workload, resolution and graphics settings. For Minecraft, also match the game and Java versions.</li>
+            <li>Match the collector version, hardware, workload, resolution, graphics settings, FPS cap and VSync. For Minecraft, also match the game and Java versions.</li>
             <li>Warm up for at least 60 seconds. Repeat the same scene, route or rendering task.</li>
-            <li>Collect at least three matched pairs. Alternate which build runs first.</li>
+            <li>For each run, capture at least 30 seconds of usable coverage and 3,000 frame intervals. Record longer if needed. The 0.1% low gate requires 10,000 intervals per run.</li>
+            <li>Collect at least three matched pairs to assess repeatability. Alternate which build runs first.</li>
             <li>Choose the gameplay stream. Record the conditions you actually used before comparing.</li>
           </ol>
           <p class="muted">Capture requires your own Windows PresentMon Console and suitable ETW permissions. Use the synthetic example to try the report without running Minecraft.</p>
@@ -183,7 +184,7 @@
     </section>
     <section id="reports" role="tabpanel" aria-labelledby="tab-reports" hidden>
       <div class="page-title"><h1>Reports</h1><p>Review frame pacing, paired changes, and coverage before drawing conclusions.</p></div>
-      <div class="panel report-picker"><label>Saved report<select id="report-select"><option value="">Choose a report</option></select></label><div class="actions" id="exports" hidden><button type="button" data-export="json">JSON</button><button type="button" data-export="markdown">Markdown</button><button type="button" data-export="html">HTML</button><button type="button" id="remove-report" class="quiet">Remove local report</button></div></div>
+      <div class="panel report-picker"><label>Saved report<select id="report-select"><option value="">Choose a report</option></select></label><div class="actions" id="exports" hidden><button type="button" data-export="json">Export JSON</button><button type="button" data-export="markdown">Export Markdown</button><button type="button" data-export="html">Export HTML</button><button type="button" id="remove-report" class="quiet">Remove local report</button></div></div>
       <div id="report-content"></div>
     </section>
     <section id="settings" role="tabpanel" aria-labelledby="tab-settings" hidden>

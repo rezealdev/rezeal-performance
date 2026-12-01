@@ -114,7 +114,7 @@ test('reports escape markup, preserve pair values and use no external resources'
   const html = renderReport(report, 'html');
   assert.match(html, /Content-Security-Policy/);
   assert.match(html, /<svg/);
-  assert.match(html, /Average FPS by matched pair/);
+  assert.match(html, /Average submission FPS by matched pair/);
   assert.match(html, /Frametime distribution/);
   assert.match(html, /&lt;script&gt;/);
   assert.doesNotMatch(html, /<script|https?:\/\//);

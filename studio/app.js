@@ -12,6 +12,7 @@ const runs = { baseline: [], candidate: [] };
 let cache;
 let selectedCapture;
 let selectedReport;
+let reportRevision = 0;
 let timer;
 let recordingId;
 let charts = [];
@@ -460,9 +461,13 @@ function chartLine(canvas, values, maximum) {
   }
   ctx.stroke();
 }
-function frameCards(id, frames, extra = []) {
-  metricCards($(id), [...extra, ['Average FPS', number(frames.averageFps)], ['1% low', number(frames.low1Fps)],
-    ['0.1% low', number(frames.low01Fps)], ...['p50', 'p95', 'p99'].map(key => [key + ' ms', number(frames[key + 'Ms'])]),
+const submissionScope = 'Submission FPS counts frames submitted by the application. Displayed FPS is unavailable in Studio.';
+function metricLabel(key, collectorId) {
+  const label = metrics[key] ?? key;
+  return collectorId === 'presentmon-v1' ? label.replace(/ FPS$/, ' submission FPS') : label;
+}
+function frameCards(id, frames, extra = [], collectorId) {
+  metricCards($(id), [...extra, ...['averageFps', 'low1Fps', 'low01Fps'].map(key => [metricLabel(key, collectorId), number(frames[key])]), ...['p50', 'p95', 'p99'].map(key => [key + ' ms', number(frames[key + 'Ms'])]),
     ['Stutters >50 ms/min', number(frames.stuttersOver50Ms * 60000 / frames.measuredMs)],
     ['Coverage', number(frames.measuredMs / 1000) + ' s'], ['Intervals', number(frames.samples)]]);
 }
@@ -525,8 +530,8 @@ $('monitor-review').onclick = () => perform(async () => {
   if (!monitorCaptureInfo || !$('monitor-stream').value) throw Error('Select a capture and its actual rendering stream.');
   const result = await request(forId('frame-summary', monitorCaptureInfo) + '&stream=' + encodeURIComponent($('monitor-stream').value));
   $('monitor-source').textContent = (result.dataKind === 'synthetic' ? 'Synthetic capture' : 'Completed measured capture')
-    + ' · ' + result.source + '. FPS counts present submissions. Some submissions never reach the display.';
-  frameCards('monitor-frames', result.frames);
+    + ' · ' + result.source + '. ' + submissionScope;
+  frameCards('monitor-frames', result.frames, [], 'presentmon-v1');
 }, $('monitor-review'));
 
 $('load-profile').onclick = () => perform(async () => {
@@ -607,14 +612,39 @@ window.addEventListener('resize', () => {
   frame = requestAnimationFrame(drawCharts);
 });
 
+function clearReport() {
+  reportRevision++;
+  selectedReport = undefined;
+  $('exports').hidden = true;
+  $('report-content').replaceChildren();
+  charts = [];
+}
+
 async function openReport(id, record) {
-  const report = (record ?? await request(forId('report', id))).series;
-  selectedReport = id;
+  clearReport();
+  const revision = reportRevision;
   $('report-select').value = id;
-  $('exports').hidden = false;
+  const loading = element('p', 'Loading report…', 'muted');
+  loading.setAttribute('role', 'status');
+  $('report-content').append(loading);
+  try {
+    const report = (record ?? await request(forId('report', id))).series;
+    if (revision !== reportRevision) return;
+    renderSavedReport(report);
+    selectedReport = id;
+    $('exports').hidden = false;
+    page('reports', true);
+  } catch (error) {
+    if (revision !== reportRevision) return;
+    clearReport();
+    $('report-select').value = '';
+    throw error;
+  }
+}
+
+function renderSavedReport(report) {
   const content = $('report-content');
   content.replaceChildren();
-  charts = [];
   if (report.type === 'rezeal-performance-laboratory') {
     const summary = element('article', undefined, 'panel section-gap');
     summary.append(element('h2', report.name),
@@ -632,25 +662,25 @@ async function openReport(id, record) {
       if (group.gate.reason) panel.append(element('p', group.gate.reason, 'muted'));
       if (group.gate.metrics?.length) {
         panel.append(table(['Gate metric', 'Allowed loss', 'Observed loss', 'Outcome'], group.gate.metrics.map(rule => [
-          metrics[rule.metric] ?? rule.metric, number(rule.limit) + (rule.unit === 'percent' ? '%' : ''),
+          metricLabel(rule.metric, group.series?.collector.id), number(rule.limit) + (rule.unit === 'percent' ? '%' : ''),
           Number.isFinite(rule.medianRegression) ? number(rule.medianRegression) + (rule.unit === 'percent' ? '%' : '') : '—',
-          rule.status,
+          rule.reason ? rule.status + ' · ' + rule.reason
+            : rule.status === 'inconclusive' ? 'inconclusive · ' + rule.votesOverLimit + ' of ' + rule.votesNeeded + ' required votes. Collect more matched pairs.' : rule.status,
         ])));
       }
       if (group.series) {
         const s = group.series;
         if (s.collector.id === 'presentmon-v1') panel.append(element('p',
-          'FPS counts present submissions. Some submissions never reach the display.', 'muted'));
+          submissionScope, 'muted'));
         panel.append(table(['Metric', 'Baseline median', 'Candidate median', 'Paired median %'],
-          Object.entries(metrics).map(([key, label]) => [label, number(s.summary[key]?.a.median),
+          Object.keys(metrics).map(key => [metricLabel(key, s.collector.id), number(s.summary[key]?.a.median),
             number(s.summary[key]?.b.median), s.percentChanges?.[key] ? number(s.percentChanges[key].median) + '%' : '—'])));
         const plots = element('div', undefined, 'split section-gap');
-        plots.append(chart('Average FPS by pair', s.pairs, 'averageFps'), chart('p99 frametime by pair', s.pairs, 'p99Ms'));
+        plots.append(chart(metricLabel('averageFps', s.collector.id) + ' by pair', s.pairs, 'averageFps'), chart('p99 frametime by pair', s.pairs, 'p99Ms'));
         panel.append(plots);
       }
       content.append(panel);
     }
-    page('reports', true);
     return;
   }
   const summary = element('article', undefined, 'panel section-gap');
@@ -661,24 +691,25 @@ async function openReport(id, record) {
   summary.append(head, element('p', report.pairs.length + ' matched pairs · ' + (condition.application
     ?? ('Minecraft ' + condition.minecraft + ' · Java ' + condition.javaMajor)) + ' · ' + condition.resolution.join(' × '), 'muted'));
   if (report.collector.id === 'presentmon-v1') summary.append(element('p',
-    'FPS counts present submissions. Some submissions never reach the display.', 'muted'));
+    submissionScope, 'muted'));
   const metricTable = table(['Metric', 'Baseline', 'Candidate', 'Paired median Δ', 'Paired Δ MAD', 'Paired median %'],
-    Object.entries(metrics).map(([key, label]) => {
+    Object.keys(metrics).map(key => {
       const data = report.summary[key];
       const pct = report.percentChanges?.[key]?.median;
-      return [label, number(data?.a.median), number(data?.b.median), number(data?.difference.median),
+      return [metricLabel(key, report.collector.id), number(data?.a.median), number(data?.b.median), number(data?.difference.median),
         number(data?.difference.mad), Number.isFinite(pct) ? number(pct) + '%' : '—'];
     }));
   content.append(summary);
 
   const plots = element('div', undefined, 'split section-gap');
-  plots.append(chart('Average FPS by pair', report.pairs, 'averageFps'), chart('p99 frametime by pair', report.pairs, 'p99Ms'));
+  plots.append(chart(metricLabel('averageFps', report.collector.id) + ' by pair', report.pairs, 'averageFps'), chart('p99 frametime by pair', report.pairs, 'p99Ms'));
   const legend = element('p', undefined, 'chart-caption');
   legend.append(element('span', 'Baseline · solid', 'legend-a'), document.createTextNode(' / '), element('span', 'Candidate · dashed', 'legend-b'));
   content.append(plots, legend);
   const details = element('article', undefined, 'panel section-gap');
+  const fps = report.collector.id === 'presentmon-v1' ? ' submission FPS' : ' FPS';
   details.append(element('h2', 'Metric summary'), metricTable, element('h2', 'Per-pair results', 'section-gap'),
-    table(['Pair', 'Baseline FPS', 'Candidate FPS', 'Baseline p99 (ms)', 'Candidate p99 (ms)'],
+    table(['Pair', 'Baseline' + fps, 'Candidate' + fps, 'Baseline p99 (ms)', 'Candidate p99 (ms)'],
     report.pairs.map(({ pair, metrics: values }) => [pair, number(values.averageFps.a), number(values.averageFps.b), number(values.p99Ms.a), number(values.p99Ms.b)])));
   const quality = element('article', undefined, 'panel section-gap');
   quality.append(element('h2', 'Measurement quality'));
@@ -688,22 +719,22 @@ async function openReport(id, record) {
   if (report.coverage) quality.append(element('p', 'At least ' + report.coverage.minFrames + ' intervals per run. Duration range: '
     + number(report.coverage.minSeconds) + '–' + number(report.coverage.maxSeconds) + ' s.', 'muted'));
   content.append(details, quality);
-  page('reports', true);
 }
 
 $('report-select').onchange = () => perform(async () => {
   if ($('report-select').value) await openReport($('report-select').value);
-  else { selectedReport = undefined; $('exports').hidden = true; $('report-content').replaceChildren(); charts = []; }
+  else clearReport();
 });
 for (const control of document.querySelectorAll('[data-export]')) {
   control.onclick = () => perform(async () => {
     if (!selectedReport) return;
+    const id = selectedReport;
     const format = control.dataset.export;
-    const response = await request(forId('export', selectedReport) + '&format=' + encodeURIComponent(format), undefined, true);
+    const response = await request(forId('export', id) + '&format=' + encodeURIComponent(format), undefined, true);
     const url = URL.createObjectURL(await response.blob());
     const link = element('a');
     link.href = url;
-    link.download = 'rezeal-benchmark.' + ({ json: 'json', markdown: 'md', html: 'html' })[format];
+    link.download = 'rezeal-benchmark-' + id + '.' + ({ json: 'json', markdown: 'md', html: 'html' })[format];
     document.body.append(link);
     link.click();
     link.remove();
@@ -712,11 +743,9 @@ for (const control of document.querySelectorAll('[data-export]')) {
 }
 $('remove-report').onclick = () => perform(async () => {
   if (!selectedReport || !window.confirm('Remove this local report?')) return;
-  await request(route('remove-report'), { id: selectedReport });
-  selectedReport = undefined;
-  $('exports').hidden = true;
-  $('report-content').replaceChildren();
-  charts = [];
+  const id = selectedReport;
+  await request(route('remove-report'), { id });
+  if ($('report-select').value === id) clearReport();
   await refresh();
 });
 
@@ -731,7 +760,7 @@ $('settings-form').onsubmit = (event) => {
 $('check-collector').onclick = () => perform(async () => {
   $('collector-status').textContent = '';
   const result = await request(route('collector'), {});
-  $('collector-status').textContent = 'PresentMon Console ' + result.version + ' advertises the required capture flags.';
+  $('collector-status').textContent = 'PresentMon Console ' + result.version + ' supports the required capture flags. ETW permissions are checked when you start a recording.';
 }, $('check-collector'));
 
 perform(async () => {

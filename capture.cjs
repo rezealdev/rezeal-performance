@@ -62,7 +62,7 @@ function locateConsole(explicit) {
   const requested = explicit ?? process.env.REZEAL_PRESENTMON;
   if (requested) {
     const executable = path.resolve(requested);
-    if (!isConsole(executable)) throw Error('Expected a local PresentMon Console executable. Check --presentmon or REZEAL_PRESENTMON.');
+    if (!isConsole(executable)) throw Error('Expected a local Windows PresentMon Console executable. Check the saved path in Studio Settings, --presentmon, or REZEAL_PRESENTMON.');
     return executable;
   }
 
@@ -117,7 +117,7 @@ function detectConsole(explicit) {
   requireWindows();
   const located = locateConsole(explicit);
   if (typeof located === 'string') return { executable: located, ...inspectConsole(located) };
-  if (!located.length) throw Error('PresentMon Console was not found. Install it yourself from Intel or pass its local path with --presentmon.');
+  if (!located.length) throw Error('PresentMon Console was not found. Get a Windows Console executable from the official PresentMon releases. Set and save its path in Studio Settings, then choose Check saved collector. For CLI capture, use --presentmon <path>.');
   for (const executable of located) {
     try {
       return { executable, ...inspectConsole(executable) };
@@ -254,7 +254,7 @@ function runCollector(executable, args, timeoutMs, control = {}, dependencies = 
           return;
         }
         const hint = /(?:denied|privilege|administrator|0x80070005)/i.test(diagnostics)
-          ? ' Windows denied access to ETW. Ask the machine administrator about Performance Log Users access, then sign out and back in if membership changed.' : ' Check that the target is rendering and the collector can start a trace session.';
+          ? ' Windows denied permission to start the ETW trace. Ask an administrator for Performance Log Users access. If access changes, sign out and back in before retrying under that account.' : ' Check that the target is rendering and the collector can start a trace session.';
         reject(Error('PresentMon failed (exit ' + code + ').' + hint + cleanupHint));
       } else resolve();
     });

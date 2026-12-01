@@ -34,12 +34,18 @@ test('application comparisons match their workload and preserve the legacy Minec
 test('session quality distinguishes unusable data from repeatable matched groups', () => {
   const pairs = applications();
   assert.equal(assessPairs(pairs, 'synthetic').status, 'qualified');
-  assert.equal(assessPairs(pairs.slice(0, 1), 'synthetic').status, 'inconclusive');
+  const inconclusive = assessPairs(pairs.slice(0, 1), 'synthetic');
+  assert.equal(inconclusive.status, 'inconclusive');
+  assert.match(inconclusive.reasons[0], /Add pairs using the same conditions/);
   const edited = structuredClone(pairs);
   edited[0].candidate.session.excludedGaps = 1;
-  assert.equal(assessPairs(edited, 'synthetic').status, 'limited');
+  const limited = assessPairs(edited, 'synthetic');
+  assert.equal(limited.status, 'limited');
+  assert.match(limited.reasons[0], /Record again with the target rendering throughout/);
   edited[0].candidate.frames.averageFps *= 2;
-  assert.equal(assessPairs(edited, 'synthetic').status, 'rejected');
+  const rejected = assessPairs(edited, 'synthetic');
+  assert.equal(rejected.status, 'rejected');
+  assert.match(rejected.reasons[0], /Mean FPS is inconsistent.*Reimport the original capture/);
 });
 
 test('comparison rejection identifies mismatched fields and groups without exposing values', () => {
@@ -65,8 +71,13 @@ test('laboratory report checksums cover multi-candidate quality and exclude synt
   assert.equal(report.observations, null);
   assert.equal(report.comparisons[0].gate.status, 'pass');
   assert.equal(report.comparisons[1].quality.status, 'inconclusive');
-  assert.match(renderLabReport(report, 'html'), /<svg/);
-  assert.match(renderLabReport(report, 'markdown'), /SHA-256/);
+  assert.match(report.comparisons[1].quality.reasons[0], /one matching candidate run, in the same order/);
+  const html = renderLabReport(report, 'html');
+  const markdown = renderLabReport(report, 'markdown');
+  assert.match(html, /<svg/);
+  assert.match(html, /Average submission FPS by matched pair/);
+  assert.match(markdown, /SHA-256/);
+  assert.match(markdown, /Displayed FPS is unavailable/);
   const restored = JSON.parse(renderLabReport(report, 'json'));
   assert.equal(verifyLabReport(restored), true);
   restored.comparisons[0].quality.status = 'rejected';

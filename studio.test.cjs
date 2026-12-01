@@ -147,7 +147,7 @@ test('studio persists preferences and synthetic history and exports all three re
   const report = (await app.request('synthetic', {})).body;
   assert.equal(report.series.dataKind, 'synthetic');
   assert.equal(report.series.pairs.length, 3);
-  for (const [format, expected] of [['json', /rezeal-performance-series/], ['markdown', /## Interpretation/], ['html', /Average FPS by matched pair/]]) {
+  for (const [format, expected] of [['json', /rezeal-performance-series/], ['markdown', /## Interpretation/], ['html', /Average submission FPS by matched pair/]]) {
     const output = await app.request('export?id=' + report.id + '&format=' + format);
     assert.equal(output.status, 200);
     assert.match(output.headers.get('content-disposition'), /attachment/);
